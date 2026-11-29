@@ -1,59 +1,38 @@
-# hwcloud-grow-runner
+# runner2（第二账号执行器）
 
-华为云开发者成长中心 **Agent 任务执行器**（`runner/` 子目录）。
+第二账号（`HWCLOUD_ACCOUNT=acct2`）的独立执行器目录，和 `runner/` 隔离登录态、日志、锁文件与 GitCode 令牌（`~/.gitcode-acct2/auth.toml`）。
 
-## 安装
+## 安装与使用
 
-```bash
-git clone --depth 1 https://github.com/Indigo1024/hwcloud-grow.git
-cd hwcloud-grow/runner
-```
-
-已有仓库时更新：
+依赖安装和命令用法与 `runner/` 一致，只是在 `runner2/` 下执行：
 
 ```bash
-cd hwcloud-grow && git pull --ff-only && cd runner
-```
-
-## 使用
-
-```bash
+cd runner2
 npm install
 npx playwright install chromium
-npm run login
-npm run agent
-npm run report
+
+# 扫码登录第二账号
+HWCLOUD_ACCOUNT=acct2 npm run login
+
+# 每日 / 每周任务（脚本内已默认指向 acct2）
+bash scripts/daily-run.sh
+bash scripts/weekly-run.sh
+bash scripts/refresh-points.sh
 ```
 
-> Linux 服务器需要虚拟显示：先起 `Xvfb :99`，再 `export DISPLAY=:99`，
-> 否则扫码页无法渲染二维码。
-
-## 单个任务
+配置第二账号 GitCode PAT：
 
 ```bash
-node scripts/agent-run.mjs --task=T_BBS_SUGGESTION
-node scripts/agent-run.mjs --task=T_BBS_FORUM_ANSWER
+bash control/gitcode-token-set.sh acct2 <第二账号的GitCode_PAT>
 ```
 
-## 目录说明
+## 代码同步
 
-| 路径 | 说明 |
-|------|------|
-| `scripts/agent-run.mjs` | 主执行器，各任务 handler 在 `HANDLERS` / `TASK_ORDER` 注册 |
-| `scripts/tasks/` | 独立任务实现（建议、BBS 回答、每周任务） |
-| `scripts/login-daemon.mjs` | 登录守护：保活 + 失效时拉起扫码 |
-| `scripts/auth-utils.mjs` | 登录态读写（含 SSO 票据保护、写锁、原子写） |
-| `scripts/daily-run.sh` | 每日调度入口 |
-| `scripts/weekly-run.sh` | 每周调度入口 |
+不要只改 `runner2/scripts/` 里的业务逻辑。日常改动统一改 `runner/scripts/`，改完用同步脚本对齐：
 
-## 任务能力边界
+```bash
+bash runner/scripts/code-sync.sh check
+bash runner/scripts/code-sync.sh apply
+```
 
-部分任务**无法**全自动，详见仓库根目录 `README.md` 的「任务自动化边界」一节。
-简要说：BBS 回答需楼主采纳、实验需人工按手册操作、微认证需通过考试，
-这三项脚本只做到能做的部分，**不会**越界操作或谎报完成。
-
-## 链接
-
-- 开放仓库：https://github.com/Indigo1024/hwcloud-grow.git
-- Skill：`skill/SKILL.md`（仓库根目录）
-- 门户介绍页：<你的门户主机>/grow-portal/
+账号名、端口和路径等差异项由同步脚本白名单保留，不会被覆盖。完整说明见根目录 [README.md](../README.md) 与 [MAINTAINING.md](../MAINTAINING.md)。

@@ -1,182 +1,102 @@
 # 维护说明
 
-这份文档讲的是：**这个项目半年、一年后还能不能跑，以及到时候该怎么修**。
+脚本直接和华为云、GitCode、鸿蒙站点的页面及接口打交道，平台改个字段或按钮就可能断。这份文档记的是出问题怎么查、平时怎么维护，以及改代码容易踩的坑。
 
-自动化脚本的本质是「替你跟网站的页面和接口打交道」。这类东西有个特点：
-**没有"写完就不用管"的一天** —— 平台改个按钮、接口换个字段，脚本就断了。
-所以这份文档的重点不是"怎么加功能"，而是**怎么在它坏掉时快速判断、快速修好**。
+## 排错顺序：登录态 -> 环境 -> 具体任务
 
----
+大部分故障都在这三层里，按顺序查最省时间：
 
-## 一、先搞清楚：它靠什么活着
+### 1. 登录态失效
 
-整个项目只依赖三样东西，坏了只会是这三样之一：
+面板显示「等待扫码」或日志里接口返回 HTML / `not-login`，直接去 `/scan.html` 重扫，先别急着改代码。
 
-| 依赖 | 它是什么 | 断了会怎样 |
-|---|---|---|
-| **登录态** | 华为云的 SSO 会话（存成 cookie 文件） | 所有任务全部失败，面板显示"登录态失效" |
-| **页面/接口结构** | 华为云、GitCode、鸿蒙站的实际 DOM 与 API | 个别任务失败，其它正常 |
-| **本地环境** | Node、Playwright 浏览器、Xvfb | 启动就报错，或点了没反应 |
+- 正常频率是一天掉 0~2 次。
+- 如果一天掉十几次，查是不是同时起了两个守护在抢锁（比如 systemd 已经跑着 `hwcloud-login-daemon@main`，又手动跑了脚本），在日志里搜 `未取得浏览器互斥锁`。
+- 网络切换时（如代理/TUN 抖动）可能出现 `ERR_NETWORK_CHANGED` 或 `grow-dataset` 偶发 `401 / code 10001`。`grow-api.mjs` 和 `login-daemon.mjs` 已做了重载重试与降级保留看板，偶尔出现一次不用管，持续出现再查网络。
 
-**排错顺序固定是：登录态 → 环境 → 具体任务。** 别一上来就翻代码。
+### 2. 环境问题
 
----
-
-## 二、坏了怎么判断（三种典型症状）
-
-### 症状 1：面板显示"登录态失效"
-
-**先别改代码。** 这不是 bug，是华为云把会话作废了。
-
-- 处理：面板点「＋ 加账号」→ 扫码
-- 为什么无法避免：会话过期由**服务端**决定（详见 `docs/持久化改造备忘录.md`），
-  客户端改 cookie、延长有效期都没用 —— 这是 OWASP 明确写过的原则
-- 能做的只是**降低频率**：正常情况一天掉 0~2 次；
-  如果一天掉十几次，那才是异常，去查是不是有多个进程在抢浏览器锁
-  （日志里会出现「未取得浏览器互斥锁」）
-
-### 症状 2：某个任务一直失败
-
-**看日志**，通常在 `runner/logs/` 下按日期存着。
-
-常见的几类：
-
-| 日志里出现 | 意思 | 怎么修 |
-|---|---|---|
-| `未找到...按钮` / `clicked=false` | 页面改版了，选择器失效 | 打开页面看实际 DOM，改对应脚本的选择器 |
-| 接口返回 HTML 而不是 JSON | 登录态掉了 | 扫码 |
-| `ERR_NETWORK_CHANGED` | 本机网络抖动（多网卡/代理切换） | 已内置重试；频繁出现就检查网络 |
-| `HTTP 403` / `404` | 接口变了或权限变了 | 对照浏览器开发者工具里的真实请求改 |
-
-**修的时候有个原则：先确认"到没到账"，再动代码。**
-很多"任务失败"其实是平台延迟入账，不是脚本问题 —— 面板的积分明细是唯一可信的判据。
-
-### 症状 3：启动就报错 / 点了没反应
-
-跑一次自检就清楚了：
+启动报错、点任务没反应、扫码出不来二维码，先跑自检：
 
 ```bash
 node control/doctor.mjs
 ```
 
-它会逐项告诉你是 Node 版本、依赖、浏览器、显示环境里的哪一个出问题。
+缺依赖、缺系统库、Xvfb 没起、`DISPLAY` 没设，这一条全能看出来。
 
----
+### 3. 单个任务失败
 
-## 三、平时怎么养（不用天天看）
+看对应日志（`runner/logs/daily-YYYYMMDD.log`、`weekly-YYYYMMDD.log` 或面板里的任务日志）：
 
-**推荐只做两件事：**
+- `未找到...按钮` / `clicked=false`：页面 DOM 改了，开浏览器看实际元素改选择器。
+- `HTTP 401/403/404`：接口变了、PAT 过期或资格受限，去 DevTools 对一下线上真实请求。
+- `动作已执行，但新版官方任务尚未确认完成`：以成长中心实际任务状态和积分流水为准，有时候平台延迟入账，隔几分钟刷新面板确认。
 
-1. **看面板的"运行历史"** —— 每天扫一眼。连续几天"成功"就是正常的；
-   出现"失败"点进去看日志。
-2. **留意积分明细** —— 面板顶部有今日/本周增量。
-   如果某天该拿的分没到账，对照日志找是哪一步没成。
+几个近期踩过的具体坑：
 
-**不需要做的：**
-- 不用定时重启服务（systemd 配了崩溃自愈）
-- 不用手动清理日志（脚本会自己保留最近 30 天）
-- 不用管 `state/` 目录（运行记录，会自己滚动删除旧的）
+- **鸿蒙每日 Star (+30)**：成长中心判据是 Star「当天浏览的那个案例对应仓库」，不是随便 Star 组织里的任意仓库。如果以后又出现浏览成功但 Star 不计分，先查案例页和 `harmony-daily.mjs` 取仓库的逻辑有没有对齐。
+- **展览馆作品 (+200)**：`gallery-daily.sh` 只在每月 1~3 日由 `daily-run.sh` 触发（脚本内还会查本月是否已领）。投稿活动 ID 到期或换活动时，需要更新 `gallery-daily.sh` 里的 `TRAINING_CAMP_ID`（并确认 `/v1/gallery/camps` 里该活动状态有效）。
+- **AI DevSpace (+30)**：如果页面弹出 IAM 临时凭据同步授权框，脚本会直接停住不会自动点同意，这是有意保留的安全边界。
 
----
+## 日常怎么看
 
-## 四、改代码时的几条硬规矩
+不用天天守着，隔一两天扫一眼面板就行：
 
-这些规矩都是踩过坑总结的，**违反了大概率出问题**：
+- 看顶部今日/本周积分增量，正常单号每日 80 分，每周一多出 Agent 任务 110 分（账号如果把 `agent-best-practices` 组织下的仓库全 Star 完了，周 Star 任务自然不再产生分）。
+- 日志和 `state/` 记录会自动滚动保留，不需要手动清。
 
-### 1. 两套部署（runner / runner2）必须一致
+## 改代码的规矩
 
-业务逻辑改一边必须同步另一边，否则会出现"同样的脚本，一个账号成功另一个失败"。
+1. **双账号目录保持一致**：改了 `runner/scripts/` 里的业务逻辑，必须同步到 `runner2/scripts/`，否则两个账号行为会漂移。用自带脚本检查和同步：
+   ```bash
+   bash runner/scripts/code-sync.sh check
+   bash runner/scripts/code-sync.sh apply
+   ```
+   只有账号名、端口、目录等白名单字段允许两边不同。
+2. **不写死绝对路径**：Node 侧用 `runner/scripts/auth-utils.mjs` 里的 `dataDir()` 和 `control/paths.mjs` 里的 `ROOT`；Shell 侧按 `BASH_SOURCE` 推导目录。写死 `/root/hwcloud-grow` 会导致换机部署读不到数据。
+3. **时间统一按上海时区**：接口返回时间是 UTC，直接复用 `grow-api.mjs` 里的 `utcToShanghaiDate` / `isTodayShanghai`，不要自己拿 UTC 字符串 `startsWith`，凌晨 0~8 点会算错天。
+4. **页面点击**：Vue/React 组件尽量用 Playwright `locator.click()`，先滚入视口再点；裸 CDP 鼠标事件在部分组件上触发不了绑定。
+5. **改完以真到账为准**：单独跑一遍改过的任务，去官方流水和面板确认 `isFinish=true` 且积分到账，不要只看进程退出码为 0。
 
-```bash
-bash runner/scripts/code-sync.sh check   # 检查有没有漂移
-bash runner/scripts/code-sync.sh apply   # 把主号版本同步到另一份
-```
+## 新增或调整任务
 
-只有部署参数（路径、账号名、端口）允许不同，那些在脚本的白名单里。
+新版任务的调度链路如下：
 
-### 2. 别写死绝对路径
+1. 在 `runner/scripts/` 写好实际执行脚本（必须幂等，先查任务状态再动作）。
+2. 在 `runner/scripts/grow-v2-run.mjs` 里注册 `actions`、`tags` 和所属 `groups`（`daily` / `weekly` / `monthly`）。
+3. 在 `control/tasks.mjs` 加面板任务项（如涉及人工步骤设 `manualOnly: true`）。
+4. 如需给三方 Agent 识别，同步更新 `manifest.json`（规范见 `docs/task-manifest-spec.md`）和 `skill/SKILL.md`。
+5. 同步 `runner2/`：跑 `bash runner/scripts/code-sync.sh apply`。
 
-用项目内已有的解析方式：
-- Node 脚本：`auth-utils.mjs` 的 `dataDir()`、`paths.mjs` 的 `ROOT`
-- Shell：`BASH_SOURCE` 推导（各脚本头部有现成写法）
-
-写死路径的后果：换台机器、或别人 clone 下来，直接读不到数据。
-
-### 3. 判断时间要用上海时区
-
-华为云的积分明细接口返回的是 **UTC**，而"今天"要按北京时间算。
-项目里已有现成函数（`grow-api.mjs` 的 `utcToShanghaiDate` / `isTodayShanghai`），
-直接用，别自己写 `startsWith` —— 那样凌晨 0~8 点的记录会被算到前一天。
-
-### 4. 页面操作的两个坑
-
-- **CDP 的 `mouse.down/up` 点不动 Vue/React 组件**，要用 `locator.click()`
-- **元素可能在视口外**，先 `scrollIntoView` 再点
-
-### 5. 改完必须验证"真到账"
-
-脚本报"已尝试"不等于成功。以积分明细为准。
-
----
-
-## 五、加新任务怎么做
-
-1. 看 `spec/task-manifest-spec.md`（任务清单格式）
-2. 在 `manifest.json` 里加一条
-3. 在 `runner/scripts/agent-run.mjs` 里挂上处理函数
-4. **幂等**：先查"今天是否已到账"，已到账就跳过 —— 所有任务都该如此
-5. 面板会自动显示新任务（`control/tasks.mjs` 里加按钮定义）
-
----
-
-## 六、什么时候该考虑改架构
-
-如果出现以下情况，说明当前做法到了瓶颈（而不是"再改改脚本"能解决的）：
-
-- **登录态掉得越来越频繁**，且确认不是锁冲突 → 参考 `docs/持久化改造备忘录.md`
-  改成"持久化浏览器 profile"（那份文档里有完整的改动清单）
-- **平台开始识别自动化** → 需要考虑更接近真实用户的行为节奏，
-  而不是提高频率（提高频率只会更快被限制）
-- **任务数量翻几倍** → 现在的"一个账号一个进程"会吃掉大量内存，
-  需要改成任务队列
-
----
-
-## 七、做完任何改动，跑这三步
+## 改完提交前必跑
 
 ```bash
-node control/doctor.mjs           # 1. 环境没坏
-bash control/deploy-panel.sh      # 2. 面板能部署（改了页面时）
-bash runner/scripts/code-sync.sh check   # 3. 两套代码没漂移
-```
-
-然后**手动跑一次改动的那个任务**，看积分明细是否到账。
-
----
-
-## 附：常用命令速查
-
-```bash
-# 环境自检
 node control/doctor.mjs
+bash runner/scripts/code-sync.sh check
+bash control/deploy-panel.sh    # 改了 panel/ 前端时跑
+```
 
-# 一键启动（自检 + 起面板/守护）
+## 常用命令
+
+```bash
+# 环境自检 / 一键启动
+node control/doctor.mjs
 bash control/bootstrap.sh
 
-# 手动跑一次每日/每周流程
+# 手动跑全套或刷新积分
 bash runner/scripts/daily-run.sh
 bash runner/scripts/weekly-run.sh
-
-# 只刷新积分数据（不动任务）
 bash runner/scripts/refresh-points.sh
 
-# 两套代码漂移检查
-bash runner/scripts/code-sync.sh check
+# 写入或更换 GitCode PAT
+bash control/gitcode-token-set.sh main <PAT>
+bash control/gitcode-token-set.sh acct2 <PAT>
 
-# 看服务状态
+# 查看 systemd 服务（如果按 systemd 部署）
 systemctl status hw-points-panel
 systemctl status hwcloud-login-daemon@main
+systemctl status hwcloud-login-daemon-acct2
 
-# 清理卡住的浏览器锁（确认没有任务在跑时）
+# 确认没有任务在跑时，手动释放卡住的浏览器锁
 node runner/scripts/browser-lock.mjs release main
 ```
