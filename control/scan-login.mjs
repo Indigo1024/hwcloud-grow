@@ -19,7 +19,8 @@
  *
  * 退出码: 0=登录成功  3=超时未扫  2=启动失败
  */
-import { writeFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
+import { writeFileSync, mkdirSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -97,29 +98,67 @@ function writeStatus(patch) {
  */
 function registerAccount(id) {
   const file = join(DATA_DIR, "points-index.json");
-  let idx = { accounts: {}, accountOrder: [] };
+  const lock = `${file}.lock`;
+  let acquired = false;
+  for (let i = 0; i < 50; i++) {
+    try { mkdirSync(lock); acquired = true; break; }
+    catch (e) {
+      if (e.code !== "EEXIST") break;
+      const waitUntil = Date.now() + 80;
+      while (Date.now() < waitUntil) { /* brief spin to serialize index write */ }
+    }
+  }
   try {
-    if (existsSync(file)) idx = JSON.parse(readFileSync(file, "utf8"));
-  } catch { /* 文件损坏就重建 */ }
-  if (!idx.accounts || typeof idx.accounts !== "object") idx.accounts = {};
-  if (!Array.isArray(idx.accountOrder)) idx.accountOrder = [];
+    let idx = { accounts: {}, accountOrder: [] };
+    try {
+      if (existsSync(file)) idx = JSON.parse(readFileSync(file, "utf8"));
+    } catch { /* 文件损坏就重建 */ }
+    if (!idx.accounts || typeof idx.accounts !== "object") idx.accounts = {};
+    if (!Array.isArray(idx.accountOrder)) idx.accountOrder = [];
 
-  // 账号名（nickname）这里拿不到 —— 它在华为云侧，要调接口才知道，
-  // 由积分采集脚本负责写入（points-snapshot.mjs 的 readNickname）。
-  // 这里先给个占位标签，采集跑过一次后会自动更新成真实账号名。
-  const label = id === "main" ? "账号 1" : `账号 ${id}`;
-  idx.accounts[id] = {
-    ...(idx.accounts[id] || {}),
-    label,
-    nickname: (idx.accounts[id] || {}).nickname || label,
-  };
-  if (!idx.accountOrder.includes(id)) idx.accountOrder.push(id);
-  idx.updatedAt = new Date().toISOString();
-  try {
-    writeFileSync(file, JSON.stringify(idx, null, 2), "utf8");
+    const label = id === "main" ? "账号 1" : `账号 ${id}`;
+    idx.accounts[id] = {
+      ...(idx.accounts[id] || {}),
+      label,
+      nickname: (idx.accounts[id] || {}).nickname || label,
+    };
+    if (!idx.accountOrder.includes(id)) idx.accountOrder.push(id);
+    idx.updatedAt = new Date().toISOString();
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(idx, null, 2), "utf8");
+    renameSync(tmp, file);
     log(`已登记到面板账号清单：${id}`);
   } catch (e) {
     log(`⚠️ 登记账号清单失败：${String(e).slice(0, 60)}`);
+  } finally {
+    if (acquired) {
+      try { rmSync(lock, { recursive: true, force: true }); } catch {}
+    }
+  }
+}
+
+/** 扫码成功后异步刷新一次该账号的积分与昵称快照（释放浏览器锁后执行） */
+function triggerSnapshotRefresh(id) {
+  const runnerRel = id === "acct2" ? "runner2" : "runner";
+  const cwd = join(PROJECT_ROOT, runnerRel);
+  const script = join(cwd, "scripts", "points-snapshot.mjs");
+  if (!existsSync(script)) return;
+  try {
+    const child = spawn(process.execPath, [script, "--quiet"], {
+      cwd,
+      detached: true,
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        HWCLOUD_ACCOUNT: id,
+        HWCLOUD_DATA_DIR: DATA_DIR,
+        PANEL_STATIC_DIR: DATA_DIR,
+      },
+    });
+    child.unref();
+    log(`已触发首次积分快照采集（${runnerRel}，账号 ${id}）`);
+  } catch (e) {
+    log(`⚠️ 触发首次积分采集失败（忽略）：${String(e).slice(0, 80)}`);
   }
 }
 
@@ -253,7 +292,7 @@ async function main() {
       // 2) 渲染成 PNG
       const png = await QRCode.toBuffer(data.qrcode_content, { width: 420, margin: 1 });
       writeFileSync(QR_PATH, png);
-      writeStatus({ status: "waiting", ok: null, round, message: `等待扫码…（第 ${round} 轮）` });
+      writeStatus({ status: "waiting", ok: null, round, qrAt: Date.now(), message: `等待扫码…（第 ${round} 轮）` });
       log(`第 ${round} 轮二维码已生成`);
 
       // 3) 轮询扫码状态
@@ -261,6 +300,7 @@ async function main() {
       const qrDeadline = Date.now() + 110_000; // 二维码约 2 分钟失效
       let scanned = false;
       let redirectUrl = null;
+      let lastCode = "";
       while (Date.now() < qrDeadline) {
         await sleep(3000);
         const st = await page.evaluate(async ({ ck, service }) => {
@@ -273,12 +313,21 @@ async function main() {
         }, { ck: clientKey, service: LOGIN_SERVICE }).catch(() => null);
 
         const code = String(st?.status ?? st?.qrcode_status ?? "");
-        if (/authorized|confirmed|success|scanned/i.test(code)) {
+        if (code && code !== lastCode) {
+          log(`轮询状态变化: ${lastCode || "(初始)"} → ${code}`);
+          lastCode = code;
+        }
+        // authorizing/scanned 只是手机刚扫到、用户还没点确认，不要提前 break 丢掉 redirect_url
+        if (/^(authorizing|scanned)$/i.test(code)) {
+          writeStatus({ status: "scanned", message: "已扫描，请在手机上点击「确认登录」" });
+          continue;
+        }
+        if (/^(authorized|confirmed|success)$/i.test(code)) {
           scanned = true;
           redirectUrl = st?.redirect_url || null;
           break;
         }
-        if (/expired|invalid/i.test(code)) break;
+        if (/^(expired|invalid)$/i.test(code)) break;
       }
 
       if (!scanned) {
@@ -287,7 +336,7 @@ async function main() {
       }
 
       // 4) 扫码通过 → 跳 redirect_url 完成换票 → 进成长中心 → 保存登录态
-      writeStatus({ status: "checking", message: "扫码成功，正在换票并保存登录态…" });
+      writeStatus({ status: "confirmed", message: "已确认，正在换票并保存登录态…" });
       log("扫码已确认，执行换票…");
       const { gotoWithRetry, saveAuthState } = await import('../runner/scripts/auth-utils.mjs');
       if (redirectUrl) {
@@ -318,12 +367,16 @@ async function main() {
         // 这里主动把新账号写进索引，扫码成功即刻可见。
         registerAccount(accountId);
 
-        writeStatus({ status: "done", ok: true, message: "✅ 登录成功", authFile: AUTH_FILE });
+        writeStatus({ status: "done", ok: true, loginAt: Date.now(), message: "✅ 登录成功", authFile: AUTH_FILE });
         log(`✅ 登录成功，登录态已保存到 ${AUTH_FILE}`);
+        await browser.close().catch(() => {});
+        release(accountId);
+        // 释放浏览器锁后顺手刷新一次积分与真实昵称，回到面板不用干等定时采集
+        triggerSnapshotRefresh(accountId);
         return 0;
       }
       writeStatus({ status: "error", ok: false, message: "已扫码但未进入登录态，请重试" });
-      log("⚠️ 已扫码但校验失败");
+      log(`⚠️ 已扫码但校验失败（${loginProbe.reason || "unknown"}）`);
       return 2;
     }
   } finally {

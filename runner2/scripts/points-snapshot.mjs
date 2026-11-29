@@ -103,7 +103,8 @@ async function main() {
 
     if (beans === null) {
       // 区分「未登录」与「网络抖动」：掉线是 401 not-login；网络抖动 lastError 带 network-flap，
-      // 不能作废有效看板、也不能把守护带进扫码（2026-11-28 实际踩到）。
+      // 不能作废有效看板、也不能把守护带进扫码（2026-11-28 实际踩到：tun 切换 →
+      // bonusBeans null → daily-run/refresh 判失效 → 扫码 → authorized 后再炸 → systemd 重启）。
       if (String(api.lastError || '').includes('network-flap')) {
         console.error(`⚠️ [${ACCOUNT_ID}] 网络抖动（${api.lastError}），保留上次看板`);
         log(`⚠️ [${ACCOUNT_ID}] 网络抖动，跳过采集（保留上次数据）`);

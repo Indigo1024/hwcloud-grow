@@ -24,10 +24,8 @@ export DISPLAY=:99
 LOG_DIR="$RUNNER_DIR/logs"
 mkdir -p "$LOG_DIR"
 
-# 多账号：账号由 systemd 的 Environment=HWCLOUD_ACCOUNT=%i 传入。
-# 两个实例共用一个目录，日志不带账号名会互相追加到同一个文件，
-# 排查时根本分不清是哪一路守护打印的。
-ACCOUNT_ID="${HWCLOUD_ACCOUNT:-main}"
+# 多账号：runner2 专属第二账号，未显式传 HWCLOUD_ACCOUNT 时默认 acct2（不要退回 main）。
+ACCOUNT_ID="${HWCLOUD_ACCOUNT:-acct2}"
 export HWCLOUD_ACCOUNT="$ACCOUNT_ID"
 LOG_FILE="$LOG_DIR/login-daemon-$ACCOUNT_ID-$(date +%Y%m%d).log"
 

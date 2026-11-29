@@ -65,13 +65,8 @@ if [ "$STARTED" = "0" ]; then
 fi
 
 # 登录守护
-# ⚠️ 关键：不能用 `list-unit-files | grep hwcloud-login-daemon` 判断——
-#    模板实例（hwcloud-login-daemon@main）在 list-unit-files 里显示为
-#    `hwcloud-login-daemon@.service`，grep 那个名字匹配不到，于是**误判为"没装"**
-#    而再起一个手动守护 → 两个守护抢同一把浏览器锁，
-#    其中一个拿到锁无限等扫码、另一个永远拿不到 → 保活停摆、登录态失效。
-#    （2026-11-12 实际踩到：主号因此 14 小时无保活、当天 0 分。）
-#    改为先查 systemd 是否已有该实例在跑，有就完全不碰。
+# 只为已有登录态的账号拉起常驻保活守护，避免全新安装未登录时守护抢占
+# 浏览器锁与面板「＋ 加账号」扫码页冲突；未登录账号由面板扫码完成后接入。
 if systemctl is-active --quiet hwcloud-login-daemon@main 2>/dev/null; then
   echo "  ✓ 登录守护已在运行（systemd: hwcloud-login-daemon@main），跳过"
   systemctl is-active --quiet hwcloud-login-daemon-acct2 2>/dev/null \
@@ -83,11 +78,20 @@ else
   if [ "$RUNNING" -gt 0 ]; then
     echo "  ✓ 已有 $RUNNING 个登录守护在运行（非 systemd），跳过启动"
   else
+    LAUNCHED_DAEMON=0
     for r in runner runner2; do
       [ -f "$_HERE/$r/scripts/login-daemon.sh" ] || continue
+      if [ ! -f "$_HERE/$r/storage/huaweicloud-auth.json" ]; then
+        echo "  · $r 尚未扫码登录，跳过拉起常驻守护（请先在面板点击「＋ 加账号」扫码）"
+        continue
+      fi
       ( cd "$_HERE/$r" && setsid bash scripts/login-daemon.sh >/tmp/grow-login-$r.log 2>&1 & )
       echo "  ✓ $r 登录守护已启动（日志 /tmp/grow-login-$r.log）"
+      LAUNCHED_DAEMON=1
     done
+    if [ "$LAUNCHED_DAEMON" = "0" ]; then
+      echo "  ℹ️ 首次使用请打开面板点「＋ 加账号」扫码登录；登录后再运行本脚本或按 systemd 启动常驻守护。"
+    fi
   fi
 fi
 

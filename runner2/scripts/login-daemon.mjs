@@ -21,7 +21,7 @@
 import { launchBrowser } from "./browser-utils.mjs";
 import { acquire, release } from "./browser-lock.mjs";
 import QRCode from "qrcode";
-import { existsSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, chmodSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { GROW_URL } from "./auth-path.mjs";
 import { ensureStorageDir, saveAuthState, resolveAuthFile, gotoWithRetry, dataDir } from "./auth-utils.mjs";
@@ -176,6 +176,45 @@ async function probeSubSites(page) {
 
 const log = (...a) =>
   console.log(new Date().toISOString().slice(11, 19), ...a);
+
+/** 扫码成功后立即把账号登记进 points-index.json（增量合并，避免新装面板看不到账号） */
+function registerAccountInIndex(id) {
+  const file = `${dataDir()}/points-index.json`;
+  const lock = `${file}.lock`;
+  let acquired = false;
+  for (let i = 0; i < 50; i++) {
+    try { mkdirSync(lock); acquired = true; break; }
+    catch (e) {
+      if (e.code !== "EEXIST") break;
+      const waitUntil = Date.now() + 80;
+      while (Date.now() < waitUntil) { /* brief spin */ }
+    }
+  }
+  try {
+    let idx = { accounts: {}, accountOrder: [] };
+    try { if (existsSync(file)) idx = JSON.parse(readFileSync(file, "utf8")); } catch {}
+    if (!idx.accounts || typeof idx.accounts !== "object") idx.accounts = {};
+    if (!Array.isArray(idx.accountOrder)) idx.accountOrder = [];
+    const label = id === "main" ? "账号 1" : `账号 ${id}`;
+    idx.accounts[id] = {
+      ...(idx.accounts[id] || {}),
+      label,
+      nickname: (idx.accounts[id] || {}).nickname || label,
+    };
+    if (!idx.accountOrder.includes(id)) idx.accountOrder.push(id);
+    idx.updatedAt = new Date().toISOString();
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(idx, null, 2), "utf8");
+    renameSync(tmp, file);
+    log(`已登记到面板账号清单：${id}`);
+  } catch (e) {
+    log(`⚠️ 登记账号清单失败（忽略）：${String(e).slice(0, 60)}`);
+  } finally {
+    if (acquired) {
+      try { rmSync(lock, { recursive: true, force: true }); } catch {}
+    }
+  }
+}
 
 function writeStatus(patch) {
   let cur = {};
@@ -385,7 +424,7 @@ async function runQrLoginInner() {
         });
         return "yield";
       }
-      if (new URL(page.url()).hostname !== 'auth.huaweicloud.com') {
+          if (new URL(page.url()).hostname !== 'auth.huaweicloud.com') {
         await page.goto(LOGIN_URL, { waitUntil: 'domcontentloaded', timeout: 90000 }).catch((e) => {
           log(`⚠️ 回登录页网络失败（${String(e?.message || e).split("\n")[0].slice(0, 80)}），5 秒后重试`);
         });
@@ -505,6 +544,7 @@ async function runQrLoginInner() {
           const ok = loginProbe.ok === true;
           if (ok) {
             await saveAuthState(ctx, AUTH_FILE);
+            registerAccountInIndex(ACCOUNT_ID);
             writeStatus({
               status: "done",
               ok: true,

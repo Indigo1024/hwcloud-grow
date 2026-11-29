@@ -119,6 +119,7 @@ async function main() {
   log(`账号 ${acc} → GitCode ${login}`);
 
   // 已 star 的仓库集合（反向查询，避免对每个仓都问一遍 stargazers）
+  // 注意：GitCode 星标分页最多回前 300 个左右，组织仓库多时不要只依赖它判断「全已 Star」。
   const starred = new Set();
   for (let page = 1; page <= 10; page++) {
     const r = await api(`/user/starred?per_page=100&page=${page}`, { token });

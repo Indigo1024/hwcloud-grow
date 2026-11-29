@@ -370,8 +370,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     removed.append(fn)
             except OSError:
                 pass
-        # 3) 删掉登录态
-        for rel in (f"storage/accounts/{acc}.json",):
+        # 3) 删掉登录态（与 control/scan-login.mjs authFileFor 路径保持一致）
+        if acc == "acct2":
+            auth_cands = [
+                os.path.join("runner2", "storage", "huaweicloud-auth.json"),
+                os.path.join("runner", "storage", "accounts", acc, "huaweicloud-auth.json"),
+            ]
+        else:
+            auth_cands = [
+                os.path.join("runner", "storage", "accounts", acc, "huaweicloud-auth.json"),
+                os.path.join("storage", "accounts", f"{acc}.json"),
+            ]
+        for rel in auth_cands:
             fp = os.path.join(ROOT, rel)
             try:
                 if os.path.exists(fp):
@@ -429,6 +439,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         bad = self._deps_ok()
         if bad:
             return self._json(bad, 409)
+
+        # 如果同账号已有未结束的 scan-login 进程，先停掉旧实例避免抢锁与二维码互盖
+        try:
+            subprocess.run(["pkill", "-f", f"scan-login.mjs {acc}"], timeout=5)
+        except Exception:
+            pass
 
         env = dict(os.environ)
         env["PANEL_STATIC_DIR"] = STATIC_DIR
@@ -538,7 +554,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 4173
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else int(os.environ.get("PANEL_PORT", "4173"))
+    host = os.environ.get("PANEL_HOST", "127.0.0.1")
     # 用 ThreadingTCPServer 而不是 TCPServer：
     # 单线程时，一个耗时的请求（如取鸿蒙授权链接要开浏览器跑 30~60 秒）
     # 会把整个面板堵住——页面轮询 /api/state 全部排队，用户看到的是「卡死」。
@@ -547,5 +564,5 @@ if __name__ == "__main__":
         allow_reuse_address = True
         daemon_threads = True
 
-    with Server(("127.0.0.1", port), Handler) as httpd:
+    with Server((host, port), Handler) as httpd:
         httpd.serve_forever()
