@@ -58,6 +58,7 @@ function authFileFor(id) {
   if (env) return resolve(env);
   const storageRoot = join(PROJECT_ROOT, "runner", "storage");
   if (id === "main") return join(storageRoot, "huaweicloud-auth.json");
+  if (id === "acct2") return join(PROJECT_ROOT, "runner2", "storage", "huaweicloud-auth.json");
   return join(storageRoot, "accounts", id, "huaweicloud-auth.json");
 }
 const TIMEOUT_SEC = Number(argVal("--timeout", "600"));
@@ -168,7 +169,7 @@ function assertDeps() {
   );
 }
 
-const LOGIN_SERVICE = "https://developer.huaweicloud.com/grow";
+const LOGIN_SERVICE = "https://grow.developer.huaweicloud.com/";
 const LOGIN_URL =
   "https://auth.huaweicloud.com/authui/login?service=" +
   encodeURIComponent(LOGIN_SERVICE) + "&locale=zh-cn";
@@ -190,13 +191,24 @@ async function main() {
   const QRCodeMod = await import(findQRCode());
   const QRCode = QRCodeMod.default || QRCodeMod;
 
+  const { acquire, release } = await import('../runner/scripts/browser-lock.mjs');
+  if (!(await acquire(accountId, { timeoutMs: 60000, note: '面板扫码登录' }))) {
+    writeStatus({ status: 'error', message: '该账号浏览器正忙，请稍后重试扫码' });
+    return 2;
+  }
   const headless = process.env.HWCLOUD_SCAN_HEADLESS === "1";
-  const browser = await chromium.launch({
-    headless,
-    args: headless
-      ? ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--no-first-run"]
-      : ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--start-maximized"],
-  });
+  let browser;
+  try {
+    browser = await chromium.launch({
+      headless,
+      args: headless
+        ? ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--no-first-run"]
+        : ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--start-maximized"],
+    });
+  } catch (error) {
+    release(accountId);
+    throw error;
+  }
 
   const deadline = Date.now() + TIMEOUT_SEC * 1000;
   let round = 0;
@@ -248,6 +260,7 @@ async function main() {
       const clientKey = data.client_key;
       const qrDeadline = Date.now() + 110_000; // 二维码约 2 分钟失效
       let scanned = false;
+      let redirectUrl = null;
       while (Date.now() < qrDeadline) {
         await sleep(3000);
         const st = await page.evaluate(async ({ ck, service }) => {
@@ -260,7 +273,11 @@ async function main() {
         }, { ck: clientKey, service: LOGIN_SERVICE }).catch(() => null);
 
         const code = String(st?.status ?? st?.qrcode_status ?? "");
-        if (/authorized|confirmed|success|scanned/i.test(code)) { scanned = true; break; }
+        if (/authorized|confirmed|success|scanned/i.test(code)) {
+          scanned = true;
+          redirectUrl = st?.redirect_url || null;
+          break;
+        }
         if (/expired|invalid/i.test(code)) break;
       }
 
@@ -269,19 +286,28 @@ async function main() {
         continue;
       }
 
-      // 4) 扫码通过 → 等跳转落定 → 抓登录态
-      writeStatus({ status: "checking", message: "扫码成功，正在保存登录态…" });
-      log("扫码已确认，等待会话落定…");
-      await sleep(6000);
+      // 4) 扫码通过 → 跳 redirect_url 完成换票 → 进成长中心 → 保存登录态
+      writeStatus({ status: "checking", message: "扫码成功，正在换票并保存登录态…" });
+      log("扫码已确认，执行换票…");
+      const { gotoWithRetry, saveAuthState } = await import('../runner/scripts/auth-utils.mjs');
+      if (redirectUrl) {
+        await gotoWithRetry(page, redirectUrl).catch((e) => {
+          log(`⚠️ redirect_url 换票异常: ${String(e?.message || e).split("\n")[0].slice(0, 80)}`);
+        });
+        await sleep(4000);
+      } else {
+        await sleep(6000);
+      }
       // 打开成长中心，确保 SSO 换票完成、cookie 齐全
-      await page.goto(LOGIN_SERVICE, { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
+      await gotoWithRetry(page, LOGIN_SERVICE).catch(() => {});
       await sleep(5000);
 
-      const state = await ctx.storageState();
-      writeFileSync(AUTH_FILE, JSON.stringify(state, null, 2), { mode: 0o600 });
+      await saveAuthState(ctx, AUTH_FILE);
 
       // 5) 校验真的登录上了（不是只看 cookie 存在）
-      const ok = await page.evaluate(() => /我的积分|积分明细/.test(document.body.innerText)).catch(() => false);
+      const { probeGrowSession } = await import('../runner/scripts/grow-session.mjs');
+      const loginProbe = await probeGrowSession(page);
+      const ok = loginProbe.ok === true;
       if (ok) {
         // 6) **登记到面板账号清单**（关键一步）
         //
@@ -302,6 +328,7 @@ async function main() {
     }
   } finally {
     await browser.close().catch(() => {});
+    release(accountId);
   }
 }
 

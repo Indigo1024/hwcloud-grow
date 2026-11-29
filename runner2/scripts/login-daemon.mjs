@@ -24,7 +24,7 @@ import QRCode from "qrcode";
 import { existsSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { GROW_URL } from "./auth-path.mjs";
-import { ensureStorageDir, saveAuthState, resolveAuthFile,  dataDir } from "./auth-utils.mjs";
+import { ensureStorageDir, saveAuthState, resolveAuthFile, gotoWithRetry, dataDir } from "./auth-utils.mjs";
 import { resolveAccountId, suffixFor } from "./accounts.mjs";
 
 // 多账号：两个守护进程各写各的二维码与状态文件，互不覆盖。
@@ -237,147 +237,20 @@ async function checkSessionInner() {
       waitUntil: "domcontentloaded",
       timeout: 90000,
     });
-    // 判定口径：用需要登录态的 growth 接口做探针，比翻页面文案可靠
-    // （SPA 渲染慢，且「我的积分」文案可能短暂出现导致假阳性）。
-    // 未登录返回 403 {"note":"not login"}，已登录返回 200。
-    //
-    // csrf 说明：该接口要求 csrf 请求头，而这个值由前端 JS 持有、不在 cookie 里
-    // （cookie 里的 csrf-eco 是另一个值，拿它请求只会得到 403 "CSRF unequal"）。
-    // 所以先监听页面真实请求截获 csrf，再拿它发探针；截不到就退化为不带 csrf 探测，
-    // 此时 403 "no request_csrf found" 说明会话是活的、只是缺 csrf，不应判为掉线。
-    let csrfToken = null;
-    const onReq = (req) => {
-      const t = req.headers()["csrf"];
-      if (t && !csrfToken) csrfToken = t;
-    };
-    page.on("request", onReq);
-
-    for (let i = 0; i < 12; i++) {
+    const { probeGrowSession } = await import('./grow-session.mjs');
+    let result = { ok: null, reason: 'network-or-api-error' };
+    for (let i = 0; i < 3; i++) {
       await page.waitForTimeout(3000);
-      const probe = await page
-        .evaluate(async (csrf) => {
-          try {
-            const headers = { accept: "application/json" };
-            if (csrf) headers.csrf = csrf;
-            const r = await fetch(
-              "https://devdata.huaweicloud.com/rest/developer/fwdu/rest/developer/user/hdcommunitysoservice/v1/growth/bonus-beans",
-              { credentials: "include", headers },
-            );
-            return { http: r.status, body: (await r.text()).slice(0, 120) };
-          } catch (e) {
-            return { http: 0, body: String(e) };
-          }
-        }, csrfToken)
-        .catch(() => ({ http: 0, body: "" }));
-
-      if (probe.http === 200) {
-        // 保活成功后回写最新 cookie（服务端可能轮换了）。
-        // 顺带滚一遍子站：BBS / devstation 的会话比成长中心短，
-        // 不一起续的话会出现「积分能查、BBS 却提示 not login」。
-        try {
-          await warmupSubSites(page);
-          await saveAuthState(ctx, AUTH_FILE);
-          chmodSync(AUTH_FILE, 0o600);
-        } catch {
-          /* ignore */
-        }
-        page.off("request", onReq);
-        // 补一刀子站检查：成长中心的探针只证明开发者站还活着，
-        // 不能证明 BBS 等子站也活着。子站掉线时同样重建登录，
-        // 否则「提交建议」「论坛回答」会静默失败在登录页上。
-        const sub = await probeSubSites(page);
-        if (!sub.ok) {
-          return { ok: false, reason: `subsite-logged-out:${sub.detail}` };
-        }
-        return { ok: true };
+      result = await probeGrowSession(page);
+      if (result.ok === true) {
+        await saveAuthState(ctx, AUTH_FILE);
+        chmodSync(AUTH_FILE, 0o600);
+        return result;
       }
-      if (probe.http === 403 && /not login/i.test(probe.body)) {
-        // 单次 403 not login 不足以判失效：华为云会话由服务端回收，
-        // 偶发一次「not login」（切节点、风控、并发探测抢 session）很常见。
-        // 这里立刻复核一次，连着两次才认定掉线，避免把有效登录踢去扫码
-        // ——用户看到的就是「明明还登着，页面上却让扫码」。
-        await page.waitForTimeout(4000);
-        const again = await page
-          .evaluate(async (csrf) => {
-            try {
-              const headers = { accept: "application/json" };
-              if (csrf) headers.csrf = csrf;
-              const r = await fetch(
-                "https://devdata.huaweicloud.com/rest/developer/fwdu/rest/developer/user/hdcommunitysoservice/v1/growth/bonus-beans",
-                { credentials: "include", headers },
-              );
-              return { http: r.status, body: (await r.text()).slice(0, 120) };
-            } catch (e) {
-              return { http: 0, body: String(e) };
-            }
-          }, csrfToken)
-          .catch(() => ({ http: 0, body: "" }));
-
-        if (again.http === 200) {
-          // 复核救回来了：会话仍在，按成功处理
-          try {
-            await warmupSubSites(page);
-            await saveAuthState(ctx, AUTH_FILE);
-            chmodSync(AUTH_FILE, 0o600);
-          } catch {
-            /* ignore */
-          }
-          const sub2 = await probeSubSites(page);
-          page.off("request", onReq);
-          if (!sub2.ok) {
-            return { ok: false, reason: `subsite-logged-out:${sub2.detail}` };
-          }
-          return { ok: true };
-        }
-        if (again.http === 403 && /not login/i.test(again.body)) {
-          page.off("request", onReq);
-          return { ok: false, reason: "logged-out" };
-        }
-        // 复核结果拿不准（网络抖动/超时），当作会话未知，继续下一轮而不是判死
-        continue;
-      }
-      // 缺 csrf 的 403：会话仍在，只是还没截到 token，继续等下一轮
-      if (i === 3) {
-        await page
-          .reload({ waitUntil: "domcontentloaded", timeout: 60000 })
-          .catch(() => {});
-      }
+      // 只对明确未登录复核；权限或网络异常不能作废现有会话。
+      if (result.ok === null) return result;
     }
-    page.off("request", onReq);
-
-    // 兜底：12 轮都截不到 csrf 时，上面每轮拿到的都是
-    // 403 "no request_csrf found"——这只说明缺 csrf，**不代表会话失效**。
-    // 若不加区分地返回 timeout，主号明明登录着也会被踢去扫码。
-    // 这里改用不依赖 csrf 的判据：看开发者站页面是否渲染出账号身份。
-    try {
-      const who = await page.evaluate(() => {
-        const t = document.body.innerText || "";
-        const m =
-          t.match(/hid_[a-z0-9_]+/i) ||
-          t.match(/yd_\d+/i) ||
-          t.match(/\b[a-z]+\d{6,}\b/i);
-        return m ? m[0] : null;
-      });
-      if (who) {
-        // 页面已识别出登录身份，会话是活的：滚一遍子站并回写 cookie
-        try {
-          await warmupSubSites(page);
-          await saveAuthState(ctx, AUTH_FILE);
-          chmodSync(AUTH_FILE, 0o600);
-        } catch {
-          /* ignore */
-        }
-        const sub3 = await probeSubSites(page);
-        if (!sub3.ok) {
-          return { ok: false, reason: `subsite-logged-out:${sub3.detail}` };
-        }
-        return { ok: true };
-      }
-    } catch {
-      /* 兜底判据失败就维持原判断 */
-    }
-
-    return { ok: false, reason: "timeout" };
+    return result;
   } catch (e) {
     // 关键（2026-11-04）：网络抖动 ≠ 登录失效。
     // 本机 16 个 tun 接口轮换出口，page.goto 会偶发 ERR_NETWORK_CHANGED /
@@ -404,6 +277,7 @@ async function checkSessionInner() {
  */
 let lastDailyRunAt = 0;
 function triggerDailyRun() {
+  if (process.env.HWCLOUD_AUTO_TASKS === '0') return;
   const now = Date.now();
   // 至少间隔 5 小时才自动触发一次，避免每次保活都空跑一轮
   if (now - lastDailyRunAt < 5 * 3600 * 1000) return;
@@ -480,7 +354,9 @@ async function runQrLoginInner() {
   try {
     const ctx = await browser.newContext({ locale: "zh-CN" });
     const page = await ctx.newPage();
-    await page.goto(LOGIN_URL, { waitUntil: "domcontentloaded", timeout: 90000 });
+    await page.goto(LOGIN_URL, { waitUntil: "domcontentloaded", timeout: 90000 }).catch((e) => {
+      log(`⚠️ 打开登录页网络失败（${String(e?.message || e).split("\n")[0].slice(0, 80)}），继续生成二维码`);
+    });
 
     // 无限循环刷新二维码：直到扫码成功或进程被外部终止。
     // 不设轮次上限——用户可能隔很久才看到（例如睡觉/外出），
@@ -508,6 +384,11 @@ async function runQrLoginInner() {
           message: "已释放浏览器锁以执行保活，稍后自动恢复扫码",
         });
         return "yield";
+      }
+      if (new URL(page.url()).hostname !== 'auth.huaweicloud.com') {
+        await page.goto(LOGIN_URL, { waitUntil: 'domcontentloaded', timeout: 90000 }).catch((e) => {
+          log(`⚠️ 回登录页网络失败（${String(e?.message || e).split("\n")[0].slice(0, 80)}），5 秒后重试`);
+        });
       }
       const data = await page
         .evaluate(async () => {
@@ -583,26 +464,22 @@ async function runQrLoginInner() {
           // 关键：必须跳转到接口给出的 redirect_url 才能完成换票，
           // 少了这步即使手机上点了确认也登不进去。
           if (st?.redirect_url) {
-            await page
-              .goto(st.redirect_url, {
-                waitUntil: "domcontentloaded",
-                timeout: 90000,
-              })
-              .catch((e) => log("跳转 redirect_url 异常:", String(e).slice(0, 120)));
+            await gotoWithRetry(page, st.redirect_url).catch((e) => {
+              log(`⚠️ redirect_url 换票网络失败（${String(e?.message || e).split("\n")[0].slice(0, 80)}），稍后复检`);
+            });
             await page.waitForTimeout(4000);
           } else {
             log("⚠️ authorized 但未返回 redirect_url");
           }
-          await page.goto(GROW_URL, {
-            waitUntil: "domcontentloaded",
-            timeout: 90000,
-          }).catch(() => {});
+          await gotoWithRetry(page, GROW_URL).catch((e) => {
+            log(`⚠️ 回成长中心网络失败（${String(e?.message || e).split("\n")[0].slice(0, 80)}），稍后复检`);
+          });
           await page.waitForTimeout(4000);
           // 判定与保存顺序完全沿用 qr-login.mjs（已验证可用）：
           // 先 storageState 落盘，再翻页面文案判定，避免「判失败就不存」导致
           // 明明登录成功却丢登录态。
           // 落盘前先滚一遍子站，让 BBS / devstation / edu 的会话票据也进 storageState。
-          await warmupSubSites(page);
+          // 新成长中心先完成身份核验，避免无关旧子站预热打断换票。
           // 保存失败不能把守护整个炸掉：以前异常会一路冒到 main，systemd 重启后
           // 状态页又回到「等待扫码」，用户看到的就是「扫了、确认了，却毫无反应」。
           // 现在改为就地兜住、写清状态，然后继续换新码让用户重试。
@@ -622,9 +499,12 @@ async function runQrLoginInner() {
             await page.waitForTimeout(3000);
             continue;
           }
-          const body = await page.innerText("body").catch(() => "");
-          const ok = body.includes("我的积分") || body.includes("积分明细");
+                    const { probeGrowSession } = await import('./grow-session.mjs');
+          await page.goto(GROW_URL, { waitUntil: 'domcontentloaded', timeout: 90000 });
+          const loginProbe = await probeGrowSession(page);
+          const ok = loginProbe.ok === true;
           if (ok) {
+            await saveAuthState(ctx, AUTH_FILE);
             writeStatus({
               status: "done",
               ok: true,
@@ -634,36 +514,12 @@ async function runQrLoginInner() {
             log("✅ 登录成功，登录态已保存");
             return true;
           }
-          // 文案没读到不代表失败（SPA 渲染慢）：登录态已落盘，再补一次接口确认。
-          // csrf 由前端 JS 持有、不在 cookie 里，需从页面真实请求头截获。
-          const alive = await page
-            .evaluate(async () => {
-              try {
-                const headers = { accept: "application/json" };
-                const r = await fetch(
-                  "https://devdata.huaweicloud.com/rest/developer/fwdu/rest/developer/user/hdcommunitysoservice/v1/growth/bonus-beans",
-                  { credentials: "include", headers },
-                );
-                return { status: r.status, body: (await r.text()).slice(0, 80) };
-              } catch {
-                return { status: 0, body: "" };
-              }
-            })
-            .catch(() => ({ status: 0, body: "" }));
-          // 403 "no request_csrf found" / "CSRF unequal" 只说明缺 csrf，会话是活的；
-          // 只有 "not login" 才是真的没登录上。
-          const aliveOk = alive.status === 200 || !/not login/i.test(alive.body);
-          if (aliveOk) {
-            writeStatus({
-              status: "done",
-              ok: true,
-              message: "登录成功",
-              loginAt: Date.now(),
-            });
-            log("✅ 登录成功（接口确认），登录态已保存");
-            return true;
+          if (loginProbe.ok === null) {
+            writeStatus({ status: 'error', ok: null,
+              message: '授权已保存，但新版接口暂无法确认，请检查参与资格或稍后重试' });
+            return false;
           }
-          log(`⚠️ 已确认但登录态未生效（页面文案未命中，探针 HTTP ${alive}），换新码重试`);
+          log(`⚠️ 已确认但登录态未生效（页面文案未命中，原因 ${loginProbe.reason}），换新码重试`);
           writeStatus({ status: "waiting", message: "授权未生效，请重新扫码" });
           break;
         } else if (code === "expired") {

@@ -21,7 +21,7 @@
  *   - 所有点击必须 CDP 真鼠标，JS .click() 对 TinyUI/React 静默无效
  */
 import { chromium } from "playwright";
-import { resolveAuthFile } from "./auth-utils.mjs";
+import { resolveAuthFile, saveAuthState } from "./auth-utils.mjs";
 import { GrowApi, shanghaiDate, isTodayShanghai } from "./grow-api.mjs";
 import { resolveAccountId } from "./accounts.mjs";
 
@@ -50,7 +50,7 @@ async function clickExactAnchor(page, text) {
     const hits = as.filter((a) => (a.innerText || "").trim() === text);
     if (!hits.length) return { n: 0 };
     // 经验: scrollIntoView 后取新 rect
-    const a = hits.find((x) => /devstation/.test(x.href)) || hits[hits.length - 1];
+    const a = hits.find(x => x.matches('.task-action[data-task="devspace"]')) || hits[hits.length - 1];
     a.scrollIntoView({ block: "center" });
     return { n: hits.length, href: a.href.slice(0, 90), target: a.target || "" };
   }, text).catch(() => ({ n: 0 }));
@@ -60,7 +60,7 @@ async function clickExactAnchor(page, text) {
   // 2. scrollIntoView 后重新取 rect
   const rect = await page.evaluate(() => {
     const hits = [...document.querySelectorAll("a")].filter((a) => (a.innerText || "").trim() === "前往AI DevSpace实践");
-    const a = hits.find((x) => /devstation/.test(x.href)) || hits[hits.length - 1];
+    const a = hits.find(x => x.matches('.task-action[data-task="devspace"]')) || hits[hits.length - 1];
     if (!a) return null;
     const r = a.getBoundingClientRect();
     return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), w: Math.round(r.width) };
@@ -155,6 +155,11 @@ async function main() {
       }
       await sleep(10_000);
     }
+    const taskState = await api.myMissions();
+    if (taskState.missions?.find(m => m.type === 'ai_devspace_try')?.isFinish) {
+      log('新版官方DevSpace任务已完成，不继续操作环境或授权');
+      return 0;
+    }
     log("落地:", dp.url().slice(0, 110));
     // 假阳性判据：必须落在 devstation/aidevspace 或 developer/devspace，不能停在 auth
     if (/auth\.huaweicloud\.com/.test(dp.url())) {
@@ -220,7 +225,7 @@ async function main() {
     }).catch(() => null);
     log(`进入元素: ${JSON.stringify(enter)}`);
     if (enter) await cdpClick(dp, enter.x, enter.y);
-    else await cdpClick(dp, 720, 505); // 截图坐标兜底
+    else log('未发现进入按钮，不进行坐标盲点');
 
     // 同意弹窗（容器创建的前提；经验里没写但实测必须有，精确 button）
     const agree = await dp.evaluate(() => {
@@ -233,6 +238,11 @@ async function main() {
       return null;
     }).catch(() => null);
     if (agree) {
+      const text = await dp.innerText('body');
+      if (/AK\/SK|临时访问凭据|IAM.*权限/.test(text)) {
+        log('检测到IAM凭据同步授权，未获本人确认，不自动同意');
+        return 2;
+      }
       log(`「同意」可见，CDP 点 (${agree.x},${agree.y})`);
       await cdpClick(dp, agree.x, agree.y);
     } else {
@@ -258,6 +268,10 @@ async function main() {
     log("8 分钟内积分明细未见 +30（devspace_entered 不代表失败，不要立刻重跑）");
     return 0;
   } finally {
+    const identity = await api.request('GET', '/user/info').catch(() => null);
+    if (identity?.ok && identity.json?.data?.iam_id) {
+      await saveAuthState(ctx, resolveAuthFile(ACCOUNT_ID));
+    }
     await api.close().catch(() => {});
     await browser.close().catch(() => {});
   }

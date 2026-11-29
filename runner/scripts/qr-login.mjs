@@ -19,7 +19,7 @@ import { writeFileSync, chmodSync } from "node:fs";
 import { ensureStorageDir, saveAuthState, resolveAuthFile,  dataDir } from "./auth-utils.mjs";
 import { resolveAccountId, suffixFor } from "./accounts.mjs";
 
-const SERVICE = "https://developer.huaweicloud.com/grow";
+const SERVICE = "https://grow.developer.huaweicloud.com/";
 const LOGIN_URL = `https://auth.huaweicloud.com/authui/login?service=${encodeURIComponent(SERVICE)}&locale=zh-cn`;
 
 // 多账号：二维码与状态文件按账号派生。主号沿用 scan-qr.png / scan-status.json

@@ -52,10 +52,10 @@ async function main() {
     process.exit(1);
   }
 
-  await page.goto("https://developer.huaweicloud.com/grow", {
+  await page.goto("https://grow.developer.huaweicloud.com/", {
     waitUntil: "networkidle",
     timeout: 90000,
-  }).catch(() => page.goto("https://developer.huaweicloud.com/grow", {
+  }).catch(() => page.goto("https://grow.developer.huaweicloud.com/", {
     // 兜底那次也必须带 timeout：不带的话页面卡住就永久挂起，
     // 整个登录流程没有下文（2026-11-11 扫描发现）。
     waitUntil: "domcontentloaded",

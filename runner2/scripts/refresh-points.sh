@@ -15,9 +15,17 @@ _SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUNNER_DIR="${RUNNER_DIR:-$(dirname "$_SELF_DIR")}"
 _GROW_ROOT="${HWCLOUD_ROOT:-$(dirname "$RUNNER_DIR")}"
 _CONTROL_DIR="$_GROW_ROOT/control"
-# 面板/扫码数据目录（生产在 Web 目录；见 auth-utils.mjs 的 dataDir()）。
-# 不设的话会回落到 <root>/panel —— 那是编辑副本，不是实时数据所在。
-export HWCLOUD_DATA_DIR="${HWCLOUD_DATA_DIR:-/usr/share/novnc}"
+# 面板/扫码数据目录：优先环境变量；生产若存在 /usr/share/novnc/points-index.json
+# 则写实时 Web 目录，新装环境自动回落到 <项目根>/panel（不依赖 /usr/share/novnc）。
+if [ -n "${HWCLOUD_DATA_DIR:-}" ]; then
+  export HWCLOUD_DATA_DIR
+elif [ -n "${PANEL_STATIC_DIR:-}" ]; then
+  export HWCLOUD_DATA_DIR="$PANEL_STATIC_DIR"
+elif [ -f "/usr/share/novnc/points-index.json" ]; then
+  export HWCLOUD_DATA_DIR="/usr/share/novnc"
+else
+  export HWCLOUD_DATA_DIR="$_GROW_ROOT/panel"
+fi
 
 # RUNNER_DIR 由下方统一推导（见「路径推导」）
 LOG_DIR="$RUNNER_DIR/logs"

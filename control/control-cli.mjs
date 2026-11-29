@@ -202,6 +202,7 @@ function tasksCmd(acc) {
       desc: t.desc,
       period: t.period,
       points: t.points,
+      manualOnly: !!t.manualOnly,
       // 按各自周期判定：每日看今天、每周看本周、每月看本月。
       // 只按"今天"判会把周/月任务误报成未完成（2026-11-11 用户反馈）。
       done: isDone(t.key, t.period, acc),

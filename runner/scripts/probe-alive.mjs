@@ -19,7 +19,7 @@ page.on("request", (r) => {
   const t = r.headers()["csrf"];
   if (t && !csrf) csrf = t;
 });
-await page.goto("https://developer.huaweicloud.com/grow", {
+await page.goto("https://grow.developer.huaweicloud.com/", {
   waitUntil: "domcontentloaded",
   timeout: 90000,
 });

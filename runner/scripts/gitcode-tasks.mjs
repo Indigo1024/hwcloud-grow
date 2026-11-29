@@ -632,6 +632,13 @@ export async function ensureGitcodeBinding(page, gitcodeLogin) {
       return { ok: true, detail: `已绑定（${cur.txt.slice(0, 60)}）` };
     }
 
+    const boundName = await page.evaluate(() => {
+      const match = document.body.innerText.match(/已绑定\s*GitCode\s*账号[：:]\s*([^\s]+)/i);
+      return match?.[1] || null;
+    });
+    if (boundName === gitcodeLogin) return { ok: true, detail: `新版页面已绑定 ${boundName}` };
+    if (boundName) return { ok: false, detail: '新版页面绑定的是另一GitCode账号，不能覆盖' };
+
     // 2. 从 devdata 的 islogin 取当前登录身份，写入 localStorage['hw_user_info']，
     //    否则绑定按钮读不到身份会直接中止（表现为「请先登录华为云账号」）。
     //    不硬编码账号名/ID，换账号或改昵称都能自适应。

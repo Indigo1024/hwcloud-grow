@@ -16,11 +16,17 @@ _SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUNNER_DIR="${RUNNER_DIR:-$(dirname "$_SELF_DIR")}"
 _GROW_ROOT="${HWCLOUD_ROOT:-$(dirname "$RUNNER_DIR")}"
 _CONTROL_DIR="$_GROW_ROOT/control"
-# 面板/扫码数据目录：任务"真干活"，写数据文件必须落在实时数据所在处。
-# 生产在 /usr/share/novnc（面板读这里）；新装环境回落到 <root>/panel
-# （见 auth-utils.mjs 的 dataDir()）。不设会写进 panel/ 那个编辑副本、面板读不到
-# （2026-11-12 发现 daily-run 与 weekly-run 都漏了这行）。
-export HWCLOUD_DATA_DIR="${HWCLOUD_DATA_DIR:-/usr/share/novnc}"
+# 面板/扫码数据目录：优先环境变量；生产若存在 /usr/share/novnc/points-index.json
+# 则写实时 Web 目录，新装环境自动回落到 <项目根>/panel（不依赖 /usr/share/novnc）。
+if [ -n "${HWCLOUD_DATA_DIR:-}" ]; then
+  export HWCLOUD_DATA_DIR
+elif [ -n "${PANEL_STATIC_DIR:-}" ]; then
+  export HWCLOUD_DATA_DIR="$PANEL_STATIC_DIR"
+elif [ -f "/usr/share/novnc/points-index.json" ]; then
+  export HWCLOUD_DATA_DIR="/usr/share/novnc"
+else
+  export HWCLOUD_DATA_DIR="$_GROW_ROOT/panel"
+fi
 
 # RUNNER_DIR 由下方统一推导（见「路径推导」）
 LOG_DIR="$RUNNER_DIR/logs"
@@ -32,12 +38,12 @@ source "$RUNNER_DIR/scripts/main-env.sh"
 export DISPLAY="${DISPLAY:-:99}"
 export PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
-WORKSPACE=/root/.codeartsdoer/agent-workspace
-SKILL_DIR=/root/.codeartsdoer/skills/huawei-cloud-publish-work-to-gallery/scripts
-TRAINING_CAMP_ID=47d6ba99-fca0-4797-947d-a8776f506df1   # 闯关活动
-GIT_URL=https://gitcode.com/gitcode_user_main/todo-app.git
-GIT_BRANCH=master
-STATIC_PORT=8080
+WORKSPACE="${GALLERY_WORKSPACE:-$HOME/.codeartsdoer/agent-workspace}"
+SKILL_DIR="${GALLERY_SKILL_DIR:-$HOME/.codeartsdoer/skills/huawei-cloud-publish-work-to-gallery/scripts}"
+TRAINING_CAMP_ID="${GALLERY_CAMP_ID:-e4c24564-04f0-42f0-8980-695fee23dcc3}"   # 布道师通用产品体验（2027-01-31 截止；闯关活动同仓 409 DUPLICATE）
+GIT_URL="${GALLERY_GIT_URL:-https://gitcode.com/gitcode_user_main/todo-app.git}"
+GIT_BRANCH="${GALLERY_GIT_BRANCH:-master}"
+STATIC_PORT="${GALLERY_STATIC_PORT:-8080}"
 
 LOG_FILE="$LOG_DIR/gallery-$(date +%Y%m%d).log"
 BONUS_KEYWORD="展览馆"
@@ -65,8 +71,8 @@ if [ -z "$DOMAIN" ]; then
   log "❌ domain 解析失败"
   exit 2
 fi
-EXPECTED_DOMAIN=$( [ "$ACC" = "main" ] && echo "HW_DOMAIN_ID_MAIN" || echo "HW_DOMAIN_ID_2" )
-if [ "$DOMAIN" != "$EXPECTED_DOMAIN" ]; then
+EXPECTED_DOMAIN="${GALLERY_EXPECTED_DOMAIN:-$( [ "$ACC" = "main" ] && echo "HW_DOMAIN_ID_MAIN" || echo "HW_DOMAIN_ID_2" )}"
+if [ -n "$EXPECTED_DOMAIN" ] && [[ "$EXPECTED_DOMAIN" != HW_DOMAIN_ID_* ]] && [ "$DOMAIN" != "$EXPECTED_DOMAIN" ]; then
   # 身份串号是最贵的错误：接口会返回成功，积分却记到另一个号。
   log "❌ 身份不符！解析出 $DOMAIN，期望 $EXPECTED_DOMAIN（AK/profile 配错）"
   exit 2
@@ -82,8 +88,18 @@ if ! python3 "$SKILL_DIR/gen_sts.py" --account "$DOMAIN" --hcloud /usr/local/bin
 fi
 
 # ---------- 3. 网络预检 ----------
-if ! node "$SKILL_DIR/api.mjs" GET /v1/gallery/camps --creds-file "$STS_FILE" 2>&1 \
-     | tee -a "$LOG_FILE" | grep -q "#status=200"; then
+# gallery.developer.huaweicloud.com 偶发 3s 超时（mihomo/tun 切换同理），
+# 不是 STS 失效——重试 3 次，仍 200 才算接口不可用。
+NET_OK=0
+for _try in 1 2 3; do
+  if node "$SKILL_DIR/api.mjs" GET /v1/gallery/camps --creds-file "$STS_FILE" 2>&1 \
+       | tee -a "$LOG_FILE" | grep -q "#status=200"; then
+    NET_OK=1; break
+  fi
+  log "⚠️ camps 预检第 ${_try} 次未 200，重试"
+  sleep 5
+done
+if [ "$NET_OK" != "1" ]; then
   log "❌ 平台接口不可用（STS 或网络异常）"
   exit 2
 fi
@@ -102,7 +118,9 @@ fi
 # ---------- 5. 门禁前置（preflight / ensure-utf8） ----------
 # check-gates 校验 /tmp/font-gate-ok、/tmp/utf8-gate-ok 标记（含内容防伪造）。
 # /tmp 重启即清，必须每次发布前重跑这两步，否则门禁恒失败。
-python3 "$SKILL_DIR/preflight.sh" >> "$LOG_FILE" 2>&1 || log "⚠️ preflight 返回非0（字体/依赖）"
+# preflight.sh 是 bash 脚本，不能用 python3 跑（2026-11-27 修复：python3 会报
+# SyntaxError unmatched ')' ，导致每次发布都死在门禁前置）。
+bash "$SKILL_DIR/preflight.sh" >> "$LOG_FILE" 2>&1 || log "⚠️ preflight 返回非0（字体/依赖）"
 node "$SKILL_DIR/ensure-utf8.mjs" "$WORKSPACE" >> "$LOG_FILE" 2>&1 || log "⚠️ ensure-utf8 返回非0"
 
 # ---------- 6. 封面 / 详情包 ----------

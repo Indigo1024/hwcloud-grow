@@ -105,10 +105,9 @@ export function restrictStorageFilePermissions(filePath) {
 
 /** @param {import('playwright').Page} page */
 export async function isGrowLoggedIn(page) {
-  const text = await page.innerText("body").catch(() => "");
-  if (text.includes("登录/注册查看您的积分")) return false;
-  if (text.includes("账号异常") || text.includes("已被限制使用")) return false;
-  return text.includes("我的积分") || text.includes("积分明细");
+  const { probeGrowSession } = await import('./grow-session.mjs');
+  const result = await probeGrowSession(page);
+  return result.ok === true;
 }
 
 /**
@@ -121,7 +120,7 @@ export async function isGrowLoggedIn(page) {
  *
  * 只对网络类错误重试；页面真的 404/超时这类不重试，避免掩盖真实问题。
  */
-export async function gotoWithRetry(page, url, { attempts = 4, timeout = 90000 } = {}) {
+export async function gotoWithRetry(page, url, { attempts = 6, timeout = 90000 } = {}) {
   let lastErr;
   for (let i = 1; i <= attempts; i++) {
     try {
@@ -132,7 +131,8 @@ export async function gotoWithRetry(page, url, { attempts = 4, timeout = 90000 }
       const msg = String(e?.message || e);
       const retryable = /ERR_NETWORK_CHANGED|ERR_CONNECTION_RESET|ERR_TIMED_OUT|ERR_ABORTED|ERR_INTERNET_DISCONNECTED|net::/i.test(msg);
       if (!retryable || i === attempts) break;
-      await page.waitForTimeout(2000 * i);
+      // 本机 mihomo/tun 切换可能持续数百毫秒；指数退避给 IPv4/新连接恢复时间。
+      await page.waitForTimeout(2500 * i);
     }
   }
   throw lastErr;
@@ -157,7 +157,7 @@ export async function openGrowAndCheckLogin(page) {
 /** @param {import('playwright').Page} page */
 export async function navigateToLogin(page) {
   const loginUrl =
-    "https://auth.huaweicloud.com/authui/login?service=https%3A%2F%2Fdeveloper.huaweicloud.com%2Fgrow&locale=zh-cn";
+    "https://auth.huaweicloud.com/authui/login?service=https%3A%2F%2Fgrow.developer.huaweicloud.com%2F&locale=zh-cn";
   await page.goto(loginUrl, { waitUntil: "domcontentloaded", timeout: 90000 });
   console.log("\n请在弹出的浏览器窗口中使用华为云 APP 扫码登录。");
   console.log("登录成功后会自动跳回成长中心并保存 Cookie。\n");
@@ -259,7 +259,7 @@ export async function saveAuthState(context, filePath) {
   mkdirSync(dirname(filePath), { recursive: true });
   const locked = await acquireLock(filePath);
   if (!locked) {
-    console.log("  [auth] 等待登录态写锁超时，仍继续保存（可能被并发覆盖）");
+    throw new Error('等待登录态写锁超时，未覆盖其他进程的会话');
   }
   try {
     const fresh = await context.storageState({ path: undefined });

@@ -12,13 +12,13 @@ export HWCLOUD_ACCOUNT=main
 
 # ---------- 码道 CLI 配置目录 ----------
 # 旧号沿用原始目录，保持不变（新号在 ~/.codeartsdoer-acct2）
-export CODEARTS_HOME=/root/.codeartsdoer
+export CODEARTS_HOME="${CODEARTS_HOME:-$HOME/.codeartsdoer}"
 
 # ---------- 作品目录 ----------
-export CODEARTS_WORKSPACE_HOME=/root/.codeartsdoer
+export CODEARTS_WORKSPACE_HOME="${CODEARTS_WORKSPACE_HOME:-$HOME/.codeartsdoer}"
 
 # ---------- 凭证 ----------
-export ENV_FILE=/root/.codeartsdoer/.env.aksk
+export ENV_FILE="${ENV_FILE:-$HOME/.codeartsdoer/.env.aksk}"
 if [ -r "$ENV_FILE" ]; then
   # shellcheck disable=SC1091
   source "$ENV_FILE"

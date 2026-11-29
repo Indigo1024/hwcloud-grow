@@ -64,6 +64,7 @@ function resolveScript(acc, task) {
 export function startTask(acc, key) {
   const task = taskByKey(key);
   if (!task) return { ok: false, reason: `未知任务 ${key}` };
+  if (task.manualOnly) return { ok: false, reason: '此任务须在官方页面人工完成' };
 
   const running = readLock(acc);
   if (running) {
@@ -145,6 +146,7 @@ export function startTask(acc, key) {
     const KEEP_ENV = [
       "PATH", "HOME", "LANG", "DISPLAY",
       "HWCLOUD_ACCOUNT", "HWCLOUD_PANEL_RUN", "HWCLOUD_SKIP_CODEARTS_QA",
+      "HWCLOUD_DATA_DIR", "PANEL_STATIC_DIR",
       "HWCLOUD_QA_TIMEOUT_MS", "HWCLOUD_API_TIMEOUT_MS", "HWCLOUD_SNAPSHOT_STEP_MS",
       "CODEARTS_HOME", "CODEARTS_WORKSPACE_HOME", "CODEARTS_CLI_AK", "CODEARTS_CLI_SK",
       "HUAWEICLOUD_SDK_AK", "HUAWEICLOUD_SDK_SK", "HCLOUD_PROFILE", "ENV_FILE",

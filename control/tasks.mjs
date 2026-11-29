@@ -70,25 +70,16 @@ export const TASKS = [
     key: "checkin",
     title: "每日签到",
     desc: "成长中心签到，每日 +10",
-    script: ["node", "scripts/agent-run.mjs", "--headless", "--task=T_GROW_CHECKIN"],
+    script: ["node", "scripts/grow-v2-run.mjs", "checkin"],
     timeoutMs: 300000,
     period: "daily",
     points: 10,
   },
   {
-    key: "article",
-    title: "发布文章",
-    desc: "BBS 发布技术长文，每日 +60",
-    script: ["node", "scripts/tasks/bbs-article.mjs"],
-    timeoutMs: 600000,
-    period: "daily",
-    points: 60,
-  },
-  {
     key: "devspace",
     title: "体验 AI DevSpace",
     desc: "CDP 真鼠标点开 DevSpace 并进入容器，每日 +30",
-    script: ["node", "scripts/devspace-py-style.mjs"],
+    script: ["node", "scripts/grow-v2-run.mjs", "devspace"],
     timeoutMs: 900000,
     period: "daily",
     points: 30,
@@ -97,7 +88,7 @@ export const TASKS = [
     key: "harmony-view",
     title: "鸿蒙浏览案例",
     desc: "打开案例详情页浏览 30 秒，每日 +10",
-    script: ["node", "harmony-daily.mjs"],
+    script: ["node", "scripts/grow-v2-run.mjs", "harmony-view"],
     timeoutMs: 420000,
     period: "daily",
     points: 10,
@@ -108,7 +99,7 @@ export const TASKS = [
     desc: "绑定 GitCode 并 Star 案例仓，每日 +30",
     // harmony-daily.mjs 一个脚本同时做「浏览案例 +10」与「Star 仓库 +30」，
     // 两步各自判重，所以这里复用同一入口，只是单独触发时也把浏览一起做掉。
-    script: ["node", "harmony-daily.mjs"],
+    script: ["node", "scripts/grow-v2-run.mjs", "harmony-star"],
     timeoutMs: 420000,
     period: "daily",
     points: 30,
@@ -117,7 +108,7 @@ export const TASKS = [
     key: "agent-star",
     title: "Star Agent 代码仓",
     desc: "每周 Star 一个 Agent 开发实践中心代码仓，每周 +50",
-    script: ["node", "scripts/agent-run.mjs", "--headless", "--task=T_AI_OFFICE_STAR"],
+    script: ["node", "scripts/grow-v2-run.mjs", "agent-star"],
     timeoutMs: 300000,
     period: "weekly",
     points: 50,
@@ -126,36 +117,23 @@ export const TASKS = [
     // GitCode 又不提供取消 Star 的接口 —— 对该账号这是一次性任务，已完成，
     // 面板不该再摆一个永远"未完成"的按钮（2026-11-11 用户确认）。
     // 账号2 只用了 11/32，仍能继续拿分，所以对它保留。
-    hiddenFor: ["main"],
+
   },
   {
     key: "agent-issue",
     title: "Agent 仓提 Issue",
     desc: "每周给 Agent 开发实践中心代码仓提 Issue，每周 +60",
-    script: ["node", "scripts/agent-run.mjs", "--headless", "--task=T_AI_OFFICE_ISSUE"],
+    script: ["node", "scripts/grow-v2-run.mjs", "agent-issue"],
     timeoutMs: 600000,
     period: "weekly",
     points: 60,
   },
   {
-    key: "lab-weekly",
-    title: "每周实验",
-    desc: "打开 ECS 入门实验并保持，每周 +50",
-    script: ["node", "scripts/lab-weekly.mjs"],
-    timeoutMs: 300000,
-    period: "weekly",
-    points: 50,
-    // 2026-11-11 用户要求从面板移除：华为云实验平台长期报
-    // 「实验环境启动失败，请联系管理员或稍后重试」，脚本点了「重新进入实验」
-    // 也无济于事——是平台侧故障，不是我们的问题。留着按钮只会让人以为
-    // 「点了却没做」，所以从 UI 隐藏。weekly-run.sh 仍会尝试（平台恢复后自动生效）。
-    hidden: true,
-  },
-  {
     key: "gallery",
     title: "展览馆作品",
-    desc: "月度作品发布（本月已计分则跳过），每月 +200",
-    script: ["bash", "scripts/gallery-daily.sh"],
+    desc: "每月 +200，脚本直连发布；每日流程会在每月1~3日自动尝试",
+    manualOnly: false,
+    script: ["node", "scripts/grow-v2-run.mjs", "gallery"],
     timeoutMs: 900000,
     period: "monthly",
     points: 200,
@@ -169,6 +147,9 @@ export const TASKS = [
     period: "utility",
     points: 0,
   },
+  {key:"harmony-practice",title:"每周鸿蒙编译实践",desc:"人工完成；不提供自动执行",period:"weekly",points:100,manualOnly:true,script:[],timeoutMs:0},
+  {key:"grape-star",title:"Grape GitHub Star",desc:"人工完成；不提供自动执行",period:"once",points:50,manualOnly:true,script:[],timeoutMs:0},
+  {key:"ict-signup",title:"ICT大赛报名",desc:"人工完成；不提供自动执行",period:"once",points:350,manualOnly:true,script:[],timeoutMs:0},
 ];
 
 /**
@@ -181,7 +162,7 @@ export const FULL_DAILY = {
   //   签到/发文/DevSpace/鸿蒙 → 展览馆（月）→ Agent Star/Issue（周）→ 报告
   // 这样只要这个按钮/定时开关一开，当天该做的全套都会处理。
   title: "完整每日流程",
-  desc: "登录自愈 → 签到 → 发文 → DevSpace → 鸿蒙 → 展览馆(月) → Agent(周) → 报告",
+  desc: "新版签到 → DevSpace → 鸿蒙（每日80）；周/月独立调度；人工任务不执行",
   script: ["bash", "scripts/daily-run.sh"],
   timeoutMs: 3600000,
   period: "daily",

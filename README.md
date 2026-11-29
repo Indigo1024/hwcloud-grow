@@ -71,7 +71,7 @@ http://<你的服务器IP>:<面板端口>/scan.html
 ### 0. 环境自检（**强烈建议先跑这一步**）
 
 ```bash
-git clone --depth 1 <YOUR_REPO_URL>
+git clone --depth 1 https://github.com/Indigo1024/hwcloud-grow.git
 cd hwcloud-grow
 node control/doctor.mjs        # 检查 Node/依赖/浏览器/显示环境/数据目录
 ```
@@ -175,77 +175,30 @@ npm run report         # 中文摘要
 
 `weekly-run.sh` **故意不跑**实验和微认证——那两项需要人工操作与答题，见上方「任务自动化边界」。
 
-## 🤖 任务自动化边界（重要，请先读）
+## 新版任务与执行边界
 
-并非所有任务都能自动完成。下表如实标注每项的真实能力，**不做越界操作、不谎报完成**：
+成长中心已迁移至 https://grow.developer.huaweicloud.com/。
+旧站仅用于历史查询；旧发文、实验等业务代码保留，但不纳入新版积分调度。
 
-| task_id | 任务 | 积分 | 周期 | 能否自动 | 说明 |
-|---|---|---|---|---|---|
-| T_GROW_CHECKIN | 每日签到 | +10 | 每日 | ✅ 全自动 | 页面已签到时自动跳过 |
-| T_CODEARTS_SUBSCRIBE | 首次开通码道 | +300 | 一次性 | ✅ 全自动 | 已开通则跳过 |
-| T_CODEARTS_QA | 使用智能问答 | +100 | 每日 | ✅ 全自动 | 调用码道 CLI TUI 提问 |
-| T_DEVSPACE_TOUR | 体验开发者空间 | +20 | 每周 | ✅ 全自动 | 浏览空间导航页 |
-| T_DEVSPACE_CREATE_ENV | 创建云开发环境 | +50 | 一次性 | ✅ 全自动 | 已有环境则跳过 |
-| T_AI_OFFICE_STAR | Star 办公实践中心仓库 | +50 | 一次性 | ✅ 全自动 | 自动拉组织仓库清单逐个 Star |
-| T_AI_OFFICE_ISSUE | 提 Issue | +60 | 一次性 | ✅ 全自动 | 已提过同主题则跳过 |
-| T_BBS_SUGGESTION | 提交产品建议 | +30 | 每日 | ✅ 全自动 | 自动填写并提交 |
-| T_BBS_FORUM_ANSWER | 每日回答问题**且被采纳** | +60 | 每日 | ⚠️ **半自动** | 见下方说明 |
-| T_DEVSPACE_AI_SHELL | 每周体验 AI 开发者空间 | +30 | 每周 | ⚠️ **半自动** | 见下方说明 |
-| T_WEEKLY_LAB | 每周实践一个实验 | +50 | 每周 | ❌ **不自动** | 见下方说明 |
-| T_WEEKLY_CERT | 每周通过一项微认证 | +100 | 每周 | ❌ **不自动** | 见下方说明 |
-| — | 开发者赛事参与 / 晋级 | +100 / +200 | 每周 | ❌ **不自动** | 晋级依赖真实排名 |
+| 周期 | 任务 | 积分 | 方式 |
+|---|---|---:|---|
+| 每日 | 签到 | 10 | 自动（`grow-v2-run.mjs`） |
+| 每日 | AI DevSpace | 30 | 自动（防盲点；遇 IAM 授权弹窗不自动同意） |
+| 每日 | 鸿蒙案例浏览 | 10 | 自动（`harmony-daily.mjs --view-only`） |
+| 每日 | 鸿蒙案例仓 Star | 30 | 自动（优先 Star 当天案例对应仓，需 GitCode PAT） |
+| 每周 | Agent 仓 Star | 50 | 自动（需未 Star 仓库） |
+| 每周 | Agent 仓 Issue | 60 | 自动（`agent-run.mjs`） |
+| 每周 | 鸿蒙案例编译实践 | 100 | 人工（面板已标 `manualOnly`） |
+| 每月 | 展览馆作品 | 200 | 自动（`gallery-daily.sh` 脚本直连，每月 1~3 日自动触发；需配置作品仓与 STS 环境） |
+| 一次性 | GitHub Grape Star | 50 | 人工（需浏览器 OAuth 绑定 GitHub） |
+| 一次性 | ICT 创新赛报名 | 350 | 人工 |
 
-### 为什么有些任务不能全自动
+单账号每日稳定 80 分，每周额外 Agent 任务 110 分（月度展览馆 200 分另计）。
+实际到账以官方成长中心任务状态与积分流水为准（脚本不以退出码 0 冒充到账）。
 
-**BBS 回答问题（+60）—— 半自动**
-
-任务原文是「每日回答问题**且被采纳**」，这是**合取条件**。回答可以自动提交，但「采纳」按钮只有**楼主**能看到，回答者页面上没有这个入口，因此这 60 分无法由脚本独立达成。
-
-脚本的策略是：优先挑选 **0 回复且未解决** 的真实提问，生成针对性回答，把被采纳概率做到最高，状态如实记为「已尝试」。
-
-**每周体验 AI 开发者空间（+30）—— 半自动**
-
-能打开入口页并点击「立即体验」，但要注意两点：
-1. `devstation.developer.huaweicloud.com` 是**独立 SSO**，`storageState` 不覆盖，可能被拦到登录页；
-2. 继续操作会**真实创建 6 小时沙箱实例**（消耗配额），且实测走完一轮后任务状态仍可能为未完成（计分依赖服务端异步统计使用行为）。
-
-因此脚本只把页面开到待操作处，**不擅自创建沙箱**。
-
-**每周实践实验（+50）—— 不做自动化**
-
-页面有硬指标「已完成 N%」，由实验手册章节**逐节勾选**推进，必须使用实验下发的 IAM 账号在控制台（需隐身窗口）真实操作。实测**只点「开始实验」进度仍是 0%**，不计分。
-
-且频繁开启/退出实验（<1 分钟）极易被判为刷量，还会消耗「今日免费名额」。风险大于收益，故不做。
-
-**每周微认证（+100）—— 不做自动化**
-
-必须答题通过理论考试，且**只有 1 次考试机会**（浪费需重新激活）；前置还需完成 90 分钟配套实验；证书**次日**才发放，积分次日才到账。自动化会白白消耗考试机会，故不做。
-
-### 会话与登录态
-
-脚本使用 `storage/` 下的 `storageState` 复用登录态，**不需要每次扫码**。登录守护进程会定期保活，并在失效时通过状态页提示扫码。
-
-保活链路有两个已知坑（已在代码中修复，改动时请注意不要退回去）：
-- 华为云各子站（BBS / 学堂 / devstation）是**独立会话**，都依赖 `SSOTGC` 全局票据。保存登录态时必须合并新旧 cookie，**不能丢掉 `SSOTGC`/`SSOJTC`**，否则会出现「成长中心能查积分、BBS 却 not login」。
-- 保活探针必须**同时检查子站**。只探成长中心会在 BBS 掉线时误报「登录有效」，导致任务静默失败。
-
----
-
-## 🤖 自动执行任务（auto_run）
-
-| task_id | 任务 | 积分 | 周期 | 模式 |
-|---------|------|------|------|------|
-| T_GROW_CHECKIN | 每日签到：在成长中心完成每日签到，获取积分奖励 | +5 | 每日 | 自动 |
-| T_CODEARTS_SUBSCRIBE | 首次开通华为云码道：通过一键开通页完成 CodeArts 体验开通（一次性任务） | +50 | 一次性 | 自动 |
-| T_CODEARTS_QA | 使用智能问答：启动码道 CLI TUI，提问 Python 日期格式化代码以完成智能问答任务 | +30 | 每日 | 自动 |
-| T_DEVSPACE_TOUR | 体验开发者空间：登录开发者空间并浏览导航页面（每周一次） | +20 | 每周 | 自动 |
-| T_DEVSPACE_CREATE_ENV | 创建云开发环境：在开发者空间中创建云开发环境；已有则跳过（一次性） | +50 | 一次性 | 自动 |
-
----
-
-华为云开发者成长中心（[developer.huaweicloud.com/grow](https://developer.huaweicloud.com/grow)）的 **Agent 友好化** 开放仓库。
-
-**Agent 主入口**：[https://github.com/Indigo1024/hwcloud-grow](https://github.com/Indigo1024/hwcloud-grow) — 克隆后阅读 `skill/SKILL.md`，在 `runner/` 执行即可，**无需每次下载 zip**。
+运行新版入口：`bash scripts/daily-run.sh` 或 `bash scripts/weekly-run.sh`（单项/补跑也可通过面板 API 触发）。
+人工任务在面板中标记 `manualOnly`，无法由自动接口误触发。
+详细迁移验收记录见 [docs/grow-v2-migration.md](docs/grow-v2-migration.md)。
 
 ## 仓库结构
 
@@ -286,8 +239,8 @@ npx skills add Indigo1024/hwcloud-grow
 
 ## 相关链接
 
-- 成长中心官网：https://developer.huaweicloud.com/grow
-- 开放仓库：<YOUR_REPO_URL>
+- 成长中心官网：https://grow.developer.huaweicloud.com/
+- 开放仓库：https://github.com/Indigo1024/hwcloud-grow
 
 ## 许可证
 

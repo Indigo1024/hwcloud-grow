@@ -157,4 +157,4 @@ npm run report
 
 ## 官方成长中心
 
-https://developer.huaweicloud.com/grow
+https://grow.developer.huaweicloud.com/

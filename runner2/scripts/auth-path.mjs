@@ -52,7 +52,7 @@ const DEFAULT_PATHS = authPathsFor(DEFAULT_ACCOUNT_ID);
 
 export const AUTH_FILE = DEFAULT_PATHS.authFile;
 export const SESSION_META_FILE = DEFAULT_PATHS.sessionMetaFile;
-export const GROW_URL = "https://developer.huaweicloud.com/grow";
+export const GROW_URL = "https://grow.developer.huaweicloud.com/";
 
 export const PORTAL_ORIGIN = (
   // 新号独立部署用 8090，避免与主号的 8080 门户互相抢占

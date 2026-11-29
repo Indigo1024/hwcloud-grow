@@ -18,14 +18,17 @@
  * 退出码: 0 成功（已 Star 或刚 Star）；2 拿不到令牌；3 未能 Star（保留给上层判断）
  */
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 const API = "https://api.gitcode.com/api/v5";
 const acc = process.argv[2] || "main";
 const log = (m) => console.log(`[star-api] ${m}`);
 
-/** 凭证目录：与 accounts.mjs 的 gitcodeHome 约定一致 */
-const GITCODE_HOME = acc === "acct2" ? "/root/.gitcode-acct2" : "/root/.gitcode";
+/** 凭证目录：与 accounts.mjs / gitcode-token.mjs 的约定一致 */
+const GITCODE_HOME = acc === "main"
+  ? (process.env.GITCODE_HOME_MAIN || join(homedir(), ".gitcode"))
+  : (process.env[`GITCODE_HOME_${acc.toUpperCase()}`] || join(homedir(), `.gitcode-${acc}`));
 
 /**
  * 目标仓发现：优先用搜索接口动态拿该组织的仓库列表，拿不到才回落内置名单。
@@ -116,6 +119,7 @@ async function main() {
   log(`账号 ${acc} → GitCode ${login}`);
 
   // 已 star 的仓库集合（反向查询，避免对每个仓都问一遍 stargazers）
+  // 注意：GitCode 星标分页最多回前 300 个左右，组织仓库多时不要只依赖它判断「全已 Star」。
   const starred = new Set();
   for (let page = 1; page <= 10; page++) {
     const r = await api(`/user/starred?per_page=100&page=${page}`, { token });
@@ -127,6 +131,29 @@ async function main() {
   // 该组织下已 star 的
   const already = [...starred].filter((f) => f.startsWith("harmony-practice-center/"));
   log(`已 Star 该组织仓库 ${already.length} 个：${already.join(", ") || "（无）"}`);
+
+  // Star +30 的判据是「今天对一个**当天案例**对应的仓产生新动作」。
+  // 今天案例详情页会给出 repoUrl（如 harmony-practice-center/word-check-in），
+  // 优先 Star 该仓（即使曾经 Star 过，重复 POST 也算当日动作，官方 accepted=true）。
+  // 只挑任意未 Star 的仓是不够的：案例换了、老仓没有新动作，isFinish 仍 false。
+  let caseRepo = null;
+  {
+    const caseUrl = process.env.HARMONY_CASE_URL || "";
+    const m = caseUrl.match(/\/cases\/([0-9a-f]{16,})/i);
+    if (m) {
+      const r = await fetch(`https://harmonybp.developer.huaweicloud.com/api/cases/${m[1]}/document`, { headers: { Accept: "application/json" } }).catch(() => null);
+      const j = r && r.ok ? await r.json().catch(() => null) : null;
+      const raw = j?.baseInfo?.repoUrl || "";
+      const rm = String(raw).match(/harmony-practice-center\/([^/]+?)(?:\.git)?\/?$/);
+      if (rm) caseRepo = rm[1];
+    }
+  }
+  if (caseRepo) {
+    log(`今日案例对应仓：${ORG}/${caseRepo}`);
+    const r = await api(`/repos/${ORG}/${caseRepo}/star`, { method: "POST", token });
+    if (r.ok) { log(`✅ 已 Star 今日案例仓：${ORG}/${caseRepo}`); return 0; }
+    log(`  今日案例仓 Star → HTTP ${r.status}，回退到未 Star 列表`);
+  }
 
   // 找候选列表里还没 star 的（每天需要一个新动作）
   const candidates = await discoverCandidates(token);

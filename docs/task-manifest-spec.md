@@ -29,7 +29,7 @@ Agent 应优先读取 Manifest；DOM 属性用于浏览器自动化精确定位�
   "generated_at": "2026-07-02T10:30:00+08:00",
   "portal": {
     "name": "华为云开发者成长中心",
-    "url": "https://developer.huaweicloud.com/grow",
+    "url": "https://grow.developer.huaweicloud.com/",
     "well_known": "https://developer.huaweicloud.com/.well-known/grow-agents.json"
   },
   "user": { /* §3 */ },

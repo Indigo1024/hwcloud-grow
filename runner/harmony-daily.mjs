@@ -9,7 +9,7 @@
  */
 import { chromium } from "playwright";
 import { resolveAuthFile } from "./scripts/auth-utils.mjs";
-import { GrowApi, shanghaiDate } from "./scripts/grow-api.mjs";
+import { GrowApi, shanghaiDate, isTodayShanghai } from "./scripts/grow-api.mjs";
 import { resolveAccountId } from "./scripts/accounts.mjs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -140,15 +140,8 @@ async function main() {
     log("预热 SSO（developer.huaweicloud.com）…");
     await page.goto("https://developer.huaweicloud.com/", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
     await sleep(5000);
-    const ssoCks = await ctx.cookies("https://developer.huaweicloud.com");
-    const pick = ssoCks.filter((c) => /SessionID|HWWAFSESID|SSOTGC|_frid|vk|cbc-sid|locale/.test(c.name));
-    if (pick.length) {
-      await ctx.addCookies(pick.map((c) => ({
-        name: c.name, value: c.value, domain: ".huaweicloud.com", path: "/",
-        secure: c.secure, httpOnly: c.httpOnly, sameSite: c.sameSite,
-      })));
-      log("SSO cookie 注入:", pick.map((c) => c.name).join(","));
-    }
+    // 保留浏览器收到的原始Cookie域与路径，不将不同子站的会话扩成根域覆盖。
+    // 登录票据由官方SSO跳转处理。
     log("打开:", TASKS_URL);
     let ok = false;
     for (let i = 1; i <= 5; i++) {
@@ -186,18 +179,10 @@ async function main() {
     // 现在直接走可靠路径：案例列表 → 打开任一详情页 → 停留够时长。
     // 是否已完成：查官方任务接口，而不是解析页面按钮文案。
     // 任务页改版后按钮文案不再可靠（页面已不是任务列表，见下方说明）。
-    let browseDone = false;
-    try {
-      const st = await page.evaluate(async () => {
-        const t = await (await fetch("/api/growth/tasks", { credentials: "include" })).json();
-        const task = (t.tasks || []).find((x) => x.task_key === "case-view-daily");
-        return task ? { status: task.today_status, elapsed: task.elapsed_seconds || 0 } : null;
-      }).catch(() => null);
-      if (st) {
-        browseDone = st.status === "done";
-        log(`浏览任务状态: ${st.status}（已浏览 ${st.elapsed || 0}s / 需 30s）`);
-      }
-    } catch { /* 拿不到就按未完成处理，下面会去执行 */ }
+    const mine = await api.myMissions();
+    if (mine.error) throw new Error(`新版鸿蒙任务查询失败：${mine.error}`);
+    const browseDone = !!mine.missions.find(m => m.type === 'hm_daily_case_view')?.isFinish;
+    const starDone = !!mine.missions.find(m => m.type === 'hm_star_case_repo')?.isFinish;
     log("浏览任务已完成?", browseDone);
     // 本次是否真的打开了案例详情页并停留够时长（用于末尾如实汇报）
     let browseVisited = false;
@@ -246,10 +231,15 @@ async function main() {
     //   稳定、无需浏览器、也不会和别的任务抢浏览器。
     //   （浏览器方式保留在 harmony-star-browser.mjs.bak，需要时参考。）
     log("Star 任务改用 GitCode API…");
-    {
+    if (!starDone && !process.argv.includes('--view-only')) {
+      // 把当前案例 URL 传给 star-api：+30 优先 Star 当天案例对应的仓。
+      const envCase = page.url().includes('/cases/') ? page.url() : "";
       const { spawnSync } = await import("node:child_process");
       const script = join(__dirname, "scripts", "harmony-star-api.mjs");
-      const r = spawnSync(process.execPath, [script, ACCOUNT_ID], { encoding: "utf8", timeout: 120000 });
+      const r = spawnSync(process.execPath, [script, ACCOUNT_ID], {
+        encoding: "utf8", timeout: 120000,
+        env: { ...process.env, HARMONY_CASE_URL: envCase },
+      });
       const out = ((r.stdout || "") + (r.stderr || "")).trim();
       out.split("\n").forEach((l) => l && log("  " + l));
       if (r.status === 0) log("✅ Star 动作已完成（积分以明细为准）");
@@ -261,7 +251,7 @@ async function main() {
     log("查任务完成状态…");
     // 查今日积分明细，看鸿蒙相关是否到账 —— 这是唯一可信的判据
     const flows = (await api.bonusFlow(20).catch(() => [])) || [];
-    const todayHits = flows.filter(f => String(f.time || "").startsWith(today) && /鸿蒙|harmony|浏览|Star/i.test(f.source || ""));
+    const todayHits = flows.filter(f => isTodayShanghai(f.time) && /鸿蒙|harmony|浏览|Star/i.test(f.source || ""));
     if (todayHits.length) todayHits.forEach(f => log(`✅ ${f.time} +${f.points} ${f.source}`));
 
     // 结论要如实：以「积分是否到账」为准，而不是「我们跑过没有」。

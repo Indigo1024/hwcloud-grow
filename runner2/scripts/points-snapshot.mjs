@@ -11,11 +11,11 @@
  *   node scripts/points-snapshot.mjs --quiet  # 静默（供定时任务用）
  */
 import { chromium } from "playwright";
-import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveAuthFile,  dataDir } from "./auth-utils.mjs";
-import { GrowApi, shanghaiDate } from "./grow-api.mjs";
+import { GrowApi, shanghaiDate, utcToShanghaiDate as newShanghaiDate } from "./grow-api.mjs";
 import { resolveAccountId, suffixFor, getAccount, ACCOUNT_IDS } from "./accounts.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -29,23 +29,13 @@ const DATA_DIR = join(ROOT, "data");
  * 直接拿 UTC 日期跟上海日期比，凌晨 0~8 点（上海）的记录会被算进前一天，
  * 表现为「明明签到了，面板今日却是 +0」（2026-11-10 实际踩到）。
  */
-function utcToShanghaiDate(timeStr) {
-  const s = String(timeStr || "").trim();
-  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
-  if (!m) return s.slice(0, 10);
-  const utc = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
-  const fmt = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric", month: "2-digit", day: "2-digit",
-  });
-  return fmt.format(new Date(utc));
-}
+const utcToShanghaiDate = newShanghaiDate;
 
 // 多账号：每个账号写自己的看板文件与历史，互不覆盖。
 // 主号沿用 points-data.json（旧页面仍可直接读），新号写 points-data-<id>.json。
 const ACCOUNT_ID = resolveAccountId();
 const ACCOUNT = getAccount(ACCOUNT_ID);
-const HISTORY_FILE = join(DATA_DIR, `points-history-${ACCOUNT_ID}.jsonl`);
+const HISTORY_FILE = join(DATA_DIR, `points-history-v2-${ACCOUNT_ID}.jsonl`);
 const DASHBOARD_FILE = `${dataDir()}/${suffixFor(ACCOUNT_ID, "points-data", ".json")}`;
 /**
  * 汇总索引：所有账号的最新数据都写进这一个文件，供页面一次性拉取后切换。
@@ -58,7 +48,7 @@ const log = (...a) => !QUIET && console.log(`[${new Date().toISOString().slice(1
 
 /** 兑换/入口链接（看板顶部按钮） */
 const LINKS = {
-  grow: "https://developer.huaweicloud.com/grow",
+  grow: "https://grow.developer.huaweicloud.com/",
   console: "https://console.huaweicloud.com", // 华为云控制台
   gallery: "https://gallery.developer.huaweicloud.com/gallery/submit-guide",
   bbs: "https://bbs.huaweicloud.com/blogs/article",
@@ -112,16 +102,23 @@ async function main() {
     const beans = await api.bonusBeans();
 
     if (beans === null) {
-      // 区分「未登录」与「真的没有数据」：掉线时接口返回登录页 HTML，
-      // 旧代码会当成 todayGain=0 写进看板，看着像「任务没跑」——
-      // 2026-11-11 实际踩到，排查方向被带偏很久。
-      // 这里直接报错退出（退出码 3），并保留上一次的有效数据。
+      // 区分「未登录」与「网络抖动」：掉线是 401 not-login；网络抖动 lastError 带 network-flap，
+      // 不能作废有效看板、也不能把守护带进扫码（2026-11-28 实际踩到）。
+      if (String(api.lastError || '').includes('network-flap')) {
+        console.error(`⚠️ [${ACCOUNT_ID}] 网络抖动（${api.lastError}），保留上次看板`);
+        log(`⚠️ [${ACCOUNT_ID}] 网络抖动，跳过采集（保留上次数据）`);
+        try { await browser.close(); } catch {}
+        process.exit(0);
+      }
       console.error(`❌ [${ACCOUNT_ID}] 登录态失效（接口返回登录页），本次不更新看板。请先扫码登录。`);
       log(`❌ [${ACCOUNT_ID}] 登录态失效，跳过采集（保留上次数据）`);
       try { await browser.close(); } catch {}
       process.exit(3);
-    }    const flows = (await api.bonusFlow(60)) || [];
+    }
+    const flows = await api.bonusFlow(60);
+    if (flows === null) throw new Error("新版流水查询失败，保留旧快照，不将未知收益写成零");
     const mine = await api.myMissions();
+    if (mine.error) throw new Error(`新版任务查询失败：${mine.error}`);
     const nickname = await readNickname(api);
     const today = shanghaiDate();
     const todayStr = today.replace(/\//g, "-");
@@ -139,7 +136,7 @@ async function main() {
     // 「2026-11-09 19:28」（UTC），直接跟"上海今天"比会算进昨天，
     // 面板整天显示今日 +0，看起来像"任务压根没跑"。
     const todayFlows = flows.filter((f) => utcToShanghaiDate(f.time) === todayStr);
-    const todayGain = todayFlows.reduce((s, f) => s + f.points, 0);
+    const todayGain = todayFlows.reduce((s, f) => s + Math.max(0, f.points), 0);
 
     // 按天汇总明细：delta 一律以「当天明细入账合计」为准。
     // 早期版本用余额差 (beams - prev.beans) 做 delta，同一天多次采集、
@@ -150,7 +147,7 @@ async function main() {
       // 「上海日期」的历史快照对不齐（凌晨的记录落到前一天）。
       const d = utcToShanghaiDate(f.time);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
-      flowByDate.set(d, (flowByDate.get(d) || 0) + f.points);
+      flowByDate.set(d, (flowByDate.get(d) || 0) + Math.max(0, f.points));
     }
 
     // 历史快照：同一天只保留最后一条（余额取最新），不再直接丢弃旧记录
@@ -164,7 +161,7 @@ async function main() {
       if (histMap.has(d)) continue;
       // 该日最后一条流水的 balance 即当天收盘余额
       const lastOfDay = flows
-        .filter((f) => String(f.time || "").startsWith(d))
+        .filter((f) => utcToShanghaiDate(f.time) === d)
         .sort((a, b) => (a.time < b.time ? -1 : 1))
         .pop();
       if (lastOfDay && typeof lastOfDay.balance === "number") {
@@ -195,7 +192,7 @@ async function main() {
 
     // 周增量：本周（周一至今）的明细合计
     const weekStart = (() => {
-      const d = new Date(`${todayStr}T00:00:00+08:00`);
+      const d = new Date(`${todayStr}T00:00:00Z`);
       const wd = (d.getUTCDay() + 6) % 7; // 周一=0
       d.setUTCDate(d.getUTCDate() - wd);
       return d.toISOString().slice(0, 10);
@@ -206,6 +203,7 @@ async function main() {
 
     const missions = mine?.missions || [];
     payload = {
+      points_system: "grow-v2",
       updatedAt: new Date().toISOString(),
       updatedAtLocal: new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }),
       beans,
@@ -239,7 +237,7 @@ async function main() {
     };
 
     writeFileSync(DASHBOARD_FILE, JSON.stringify(payload, null, 2), "utf8");
-    updateIndex(payload);
+    await updateIndex(payload);
     log(`✅ [${ACCOUNT_ID}] 已更新看板：总分 ${beans} | 今日 +${todayGain} | 本周 +${weekGain} | 任务 ${payload.missions.finished}/${payload.missions.total}`);
     log(`   看板数据 → ${DASHBOARD_FILE}`);
   } finally {
@@ -261,6 +259,8 @@ async function main() {
  */
 async function readNickname(api) {
   try {
+    const identity = await api.request('GET', '/user/info');
+    if (identity.ok) return identity.json.data.domain_name || identity.json.data.iam_id || identity.json.data.domain_id || null;
     // bonusBeans() 内部会确保页面已加载到成长中心，之后 api.page 即可读 DOM。
     // 不直接调 #page()（私有方法，外部访问不到）。
     if (!api.page || api.page.isClosed()) return null;
@@ -292,7 +292,18 @@ async function readNickname(api) {
  *
  * @param {object} payload 当前账号的看板数据
  */
-function updateIndex(payload) {
+async function updateIndex(payload) {
+  const lock = `${INDEX_FILE}.lock`;
+  let acquired = false;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try { mkdirSync(lock); acquired = true; break; }
+    catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+  if (!acquired) throw new Error('共享账号索引锁繁忙，未覆盖其他账号数据');
+  try {
   let index = { updatedAt: null, accounts: {} };
   if (existsSync(INDEX_FILE)) {
     try {
@@ -327,7 +338,10 @@ function updateIndex(payload) {
   for (const id of Object.keys(index.accounts)) known.add(id);
   index.accountOrder = [...known];
   index.updatedAt = new Date().toISOString();
-  writeFileSync(INDEX_FILE, JSON.stringify(index, null, 2), "utf8");
+  const temp = `${INDEX_FILE}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(index, null, 2), 'utf8');
+  renameSync(temp, INDEX_FILE);
+  } finally { rmSync(lock, { recursive: true, force: true }); }
 }
 
 main().catch((e) => {

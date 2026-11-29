@@ -168,67 +168,17 @@ function withTimeout(promise, ms, fallback) {
 
 /** @param {import('playwright').Page} page */
 export async function captureGrowSnapshot(page, { includeRedeem = false } = {}) {
-  // 分步打点：2026-11-10 主号卡在这一整个函数里，但外面完全看不出停在哪一步，
-  // 排查耗了很久。保留这几行日志（写 stderr，不干扰正常输出格式），
-  // 下次再卡能直接从日志定位。
-  const step = (m) => process.stderr.write(`[snapshot] ${m}\n`);
-  step("gotoGrow");
-  await gotoGrow(page);
-  step("isGrowLoggedIn");
+  await page.goto(GROW_URL, { waitUntil: 'domcontentloaded', timeout: 90000 });
+  const { GrowApi } = await import('./grow-api.mjs');
+  const api = new GrowApi(page.context(), { page });
   const loggedIn = await isGrowLoggedIn(page);
-  step(`loggedIn=${loggedIn}`);
-
-  const header = await page.evaluate(() => {
-    const text = document.body.innerText;
-    // 页面 DOM 排布是「数值在上、标签在下」：1030 \n 我的积分 \n 2 \n 已连续签到（天）
-    // 所以积分取「我的积分」紧邻的前一个数字，向后取会误抓到签到期数。
-    const streakMatch = text.match(/(\d+)\s*\n\s*我的积分/);
-    // 排布同上：连续天数也是「数值在上、标签在下」—— 2 \n 已连续签到（天）\n +10 \n 1天…
-    const streakDays = text.match(/(\d+)\s*\n\s*已连续签到/);
-    return {
-      display_points: streakMatch ? Number(streakMatch[1]) : null,
-      streak_days: streakDays ? Number(streakDays[1]) : null,
-      signed_today: text.includes("已签到"),
-    };
-  });
-  step("header ok");
-
-  let points = null;
-  let redeem = null;
-  if (loggedIn) {
-    step("readPointsViaApi");
-    // 给这一步一个总上限：接口层已各自带 30s 超时，但调用链里还有
-    // page.evaluate / csrf 轮询等环节，整体仍可能远超预期（2026-11-10 主号
-    // 这一步卡了 300s 把整条 daily-run 拖死，账号2 同一步只要 8s）。
-    // 超时不当异常抛出，而是返回 null 走下面的降级分支，让流程继续。
-    points = await withTimeout(readPointsViaApi(page), SNAPSHOT_STEP_MS, null);
-    step(`readPointsViaApi -> ${points ? "ok" : "null/超时"}`);
-    if (!points || points.current_points == null) {
-      // API 不可用（csrf 未就绪等）时回退到弹窗 DOM 抓取
-      step("readPointsDetailModal(回退)");
-      points = await withTimeout(readPointsDetailModal(page), SNAPSHOT_STEP_MS, { error: "timeout" });
-      step("readPointsDetailModal ok");
-    }
-    if (includeRedeem) {
-      await gotoGrow(page);
-      redeem = await readRedeemRecords(page);
-    }
-  }
-
-  step("readAgentTaskStatuses");
-  const tasks = loggedIn
-    ? await withTimeout(readAgentTaskStatuses(page), SNAPSHOT_STEP_MS, [])
-    : [];
-  step("readAgentTaskStatuses ok");
-
+  const points = loggedIn ? await readPointsViaApi(page) : null;
+  const mine = loggedIn ? await api.myMissions() : null;
   return {
-    captured_at: new Date().toISOString(),
-    logged_in: loggedIn,
-    grow_url: GROW_URL,
-    header,
-    points,
-    redeem,
-    tasks,
+    captured_at: new Date().toISOString(), points_system: 'grow-v2',
+    logged_in: loggedIn, grow_url: GROW_URL,
+    header: { display_points: points?.current_points ?? null },
+    points, redeem: null, tasks: (mine?.missions || []).map(m => ({ ...m, points: m.bonus, status: m.isFinish ? '已完成' : '未完成' })),
   };
 }
 

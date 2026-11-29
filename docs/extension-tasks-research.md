@@ -5,7 +5,7 @@
 
 ## 一、成长中心任务全景（实测）
 
-`https://developer.huaweicloud.com/grow` 任务中心「展开全部任务」后共 **14 个任务**，
+`https://grow.developer.huaweicloud.com/` 任务中心「展开全部任务」后共 **14 个任务**，
 当前 manifest.json 仅覆盖 5 个（签到/开通/问答/空间浏览/创建环境）。其余 9 个任务：
 
 | 任务 | 积分 | 周期 | 可自动化程度 |
@@ -76,7 +76,7 @@
 
 | 用途 | URL |
 |------|-----|
-| 成长中心 | https://developer.huaweicloud.com/grow |
+| 成长中心 | https://grow.developer.huaweicloud.com/ |
 | 作品展览馆提交指南 | https://gallery.developer.huaweicloud.com/gallery/submit-guide |
 | 作品发布 Skill 仓库 | https://gitcode.com/Lingxi-HandsOn/gallery.git |
 | 华为云博客 | https://bbs.huaweicloud.com/blogs |

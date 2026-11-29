@@ -24,10 +24,11 @@ export const STORAGE_DIR = join(__dirname, "..", "storage");
  */
 export function authPathsFor(accountId) {
   const id = resolveAccountId(accountId);
-  const account = getAccount(id);
-  const dir = account.legacy
+  const dir = id === "main"
     ? STORAGE_DIR
-    : join(STORAGE_DIR, "accounts", id);
+    : id === "acct2"
+      ? join(__dirname, "..", "..", "runner2", "storage")
+      : join(STORAGE_DIR, "accounts", id);
   return {
     accountId: id,
     storageDir: dir,
@@ -59,7 +60,7 @@ const DEFAULT_PATHS = authPathsFor(DEFAULT_ACCOUNT_ID);
 
 export const AUTH_FILE = DEFAULT_PATHS.authFile;
 export const SESSION_META_FILE = DEFAULT_PATHS.sessionMetaFile;
-export const GROW_URL = "https://developer.huaweicloud.com/grow";
+export const GROW_URL = "https://grow.developer.huaweicloud.com/";
 
 export const PORTAL_ORIGIN = (
   process.env.GROW_PORTAL_ORIGIN || "http://127.0.0.1:8080"

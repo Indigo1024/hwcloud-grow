@@ -4,7 +4,7 @@
 |------|-----|
 | 版本 | v1.0 |
 | 状态 | 草案 |
-| 目标页面 | https://developer.huaweicloud.com/grow |
+| 目标页面 | https://grow.developer.huaweicloud.com/ |
 | 前端应用 | HDGrowthPortal（Vue SPA） |
 | 约束 | **后端 API 不改动**，仅改前端展示与页面内嵌数据 |
 | 关联规范 | [task-manifest-spec.md](./task-manifest-spec.md)、[grow-agents.json](../spec/grow-agents.json) |
@@ -190,7 +190,7 @@ window.__GROW_AGENT_MANIFEST__ = { /* 见 task-manifest-spec.md */ };
 ```text
 请帮我完成华为云开发者成长中心任务：
 
-- 成长中心: https://developer.huaweicloud.com/grow
+- 成长中心: https://grow.developer.huaweicloud.com/
 - task_id: T_CODEARTS_QA
 - 任务名称: 使用智能问答
 - 积分: +30（每日一次）

@@ -11,9 +11,14 @@ set -euo pipefail
 acc="${1:?用法: gitcode-token-set.sh <main|acct2> <token>}"
 tok="${2:?缺少 token}"
 case "$acc" in
-  main)  dir=/root/.gitcode ;;
-  acct2) dir=/root/.gitcode-acct2 ;;
-  *) echo "未知账号 $acc（只能是 main / acct2）" >&2; exit 2 ;;
+  main)  dir="${GITCODE_HOME_MAIN:-$HOME/.gitcode}" ;;
+  *)
+    # 兼容 acct2 及任意自定义账号 ID（仅允许字母/数字/下划线/短横线）
+    if [[ ! "$acc" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+      echo "非法账号 ID: $acc" >&2; exit 2
+    fi
+    dir="$HOME/.gitcode-$acc"
+    ;;
 esac
 mkdir -p "$dir"; chmod 700 "$dir"
 # 与 gitcode-tasks.mjs 的 readToken 对齐：它读 access_token = "<YOUR_GITCODE_TOKEN>"

@@ -671,7 +671,7 @@ async function main() {
   console.log("读取运行前积分与任务状态…");
   const snapshotBefore = await captureGrowSnapshot(page);
 
-  let tasks = manifest.tasks;
+  let tasks = manifest.tasks.filter(t => !t.manual_only);
   if (taskFilter) {
     tasks = tasks.filter((t) => t.task_id === taskFilter);
   } else if (!runAll) {

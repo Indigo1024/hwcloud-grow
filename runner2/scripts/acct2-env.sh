@@ -16,14 +16,14 @@ export HWCLOUD_ACCOUNT=acct2
 
 # ---------- 码道 CLI 配置目录（按账号隔离，本次修复的核心）----------
 # 该目录下有独立的 cli-data/auth.json，身份已换成新号。
-export CODEARTS_HOME=/root/.codeartsdoer-acct2
+export CODEARTS_HOME="${CODEARTS_HOME:-$HOME/.codeartsdoer-acct2}"
 
 # ---------- 作品目录（不随配置目录搬家）----------
 # 带 git remote 与提交历史，是既有资产；只钉死后不走 CODEARTS_HOME。
-export CODEARTS_WORKSPACE_HOME=/root/.codeartsdoer
+export CODEARTS_WORKSPACE_HOME="${CODEARTS_WORKSPACE_HOME:-$HOME/.codeartsdoer}"
 
 # ---------- 凭证 ----------
-export ENV_FILE=/root/.codeartsdoer/.env.aksk-acct2
+export ENV_FILE="${ENV_FILE:-$HOME/.codeartsdoer/.env.aksk-acct2}"
 if [ -r "$ENV_FILE" ]; then
   # shellcheck disable=SC1091
   source "$ENV_FILE"

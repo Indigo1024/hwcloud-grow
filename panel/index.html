@@ -660,8 +660,8 @@ async function load() {
     return;
   }
 
-  $("err").innerHTML = "";
-  $("sub").textContent = `${d.todayDate} · 最后采集 ${new Date(d.updatedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}`;
+  $("err").innerHTML = d.points_system === 'grow-v2' ? '' : '<div class="err">这是旧版积分快照，不代表新版任务已完成。<a href="https://developer.huaweicloud.com/grow" target="_blank" rel="noopener">旧版历史查询</a>；新版需重新采集。</div>';
+  $("sub").textContent = `${d.points_system === 'grow-v2' ? '新成长中心' : '旧版历史'} · ${d.todayDate} · 最后采集 ${new Date(d.updatedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}`;
   $("beans").innerHTML = `${d.beans ?? "—"}<span class="unit">分</span>`;
 
   const tg = d.todayGain || 0;
@@ -899,7 +899,7 @@ async function refreshControl() {
         done ? `<span class="badge ${periodCls}">已完成</span>` :
         t.points ? `<span class="badge pt">+${t.points}</span>` : "";
       const cls = `tbtn${t.full ? " full" : ""}${done ? " done" : ""}${periodCls ? " p-" + periodCls : ""}`;
-      return `<button class="${cls}" data-key="${esc(t.key)}"${running ? " disabled" : ""}>
+      return `<button class="${cls}" data-key="${esc(t.key)}"${running || t.manualOnly ? " disabled" : ""}>
         ${badge}<span class="tt">${esc(t.title)}</span><span class="td">${esc(t.desc)}</span></button>`;
     };
     let html = full ? `<div class="tgrid">${btnHtml(full)}</div>` : "";

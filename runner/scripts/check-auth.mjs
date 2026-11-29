@@ -10,7 +10,7 @@ const context = await browser.newContext({
   storageState: resolveAuthFile(resolveAccountId(process.env.HWCLOUD_ACCOUNT)),
 });
 const page = await context.newPage();
-await page.goto("https://developer.huaweicloud.com/grow", { waitUntil: "domcontentloaded", timeout: 90000 });
+await page.goto("https://grow.developer.huaweicloud.com/", { waitUntil: "domcontentloaded", timeout: 90000 });
 await page.waitForTimeout(6000);
 const text = await page.innerText("body").catch(() => "");
 console.log("URL:", page.url());
