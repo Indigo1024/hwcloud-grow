@@ -621,23 +621,44 @@ export async function ensureGitcodeBinding(page, gitcodeLogin) {
       waitUntil: "domcontentloaded",
       timeout: 90_000,
     });
-    await page.waitForTimeout(12_000);
-
-    // 1. 已绑定？直接返回
-    const cur = await page.evaluate(() => ({
-      txt: document.getElementById("boundInfo")?.textContent?.trim() || "",
-      bound: document.getElementById("boundView")?.style.display === "",
-    }));
-    if (cur.bound && cur.txt.includes(gitcodeLogin)) {
-      return { ok: true, detail: `已绑定（${cur.txt.slice(0, 60)}）` };
+    // 绑定状态由页面异步渲染，固定等待容易在慢的时候读到空（2026-11-30 账号2 就因此
+    // 误判未绑定）。轮询新版面板（#gitcodeBoundView / #gitcodeUnboundView）与文案，最多 45s。
+    const readBind = () => page.evaluate(() => {
+      const shown = (id) => {
+        const e = document.getElementById(id);
+        return !!e && e.offsetParent !== null && getComputedStyle(e).display !== "none";
+      };
+      const m = document.body.innerText.match(/已绑定\s*GitCode\s*账号[：:]\s*([^\s]+)/i);
+      return {
+        boundShown: shown("gitcodeBoundView") || shown("boundView"),
+        unboundShown: shown("gitcodeUnboundView"),
+        txt: (document.getElementById("gitcodeBoundInfo") || document.getElementById("boundInfo"))?.textContent?.trim() || "",
+        name: m?.[1] || null,
+        legacyInput: !!document.getElementById("gitcodeUsernameInput"),
+      };
+    });
+    let cur = await readBind();
+    // 「未绑定」块在异步查询返回前就会先显示，不能据此收手；只认已绑定结果或旧版输入框，等满为止
+    for (let i = 0; i < 15 && !cur.name && !cur.boundShown && !cur.legacyInput; i++) {
+      await page.waitForTimeout(3_000);
+      cur = await readBind();
     }
 
-    const boundName = await page.evaluate(() => {
-      const match = document.body.innerText.match(/已绑定\s*GitCode\s*账号[：:]\s*([^\s]+)/i);
-      return match?.[1] || null;
-    });
-    if (boundName === gitcodeLogin) return { ok: true, detail: `新版页面已绑定 ${boundName}` };
-    if (boundName) return { ok: false, detail: '新版页面绑定的是另一GitCode账号，不能覆盖' };
+    // 1. 已绑定？直接返回
+    const boundName = cur.name || (cur.boundShown ? cur.txt.match(/gc_\w+|[\w.-]+$/)?.[0] : null);
+    if (boundName === gitcodeLogin || (cur.boundShown && cur.txt.includes(gitcodeLogin))) {
+      return { ok: true, detail: `已绑定 ${gitcodeLogin}` };
+    }
+    if (boundName) return { ok: false, detail: "页面绑定的是另一GitCode账号，不能覆盖" };
+    // 新版页面只有 OAuth 授权绑定，没有用户名输入框，无法无人值守完成，需本人在页面授权
+    if (!cur.legacyInput) {
+      return {
+        ok: false,
+        detail: cur.unboundShown
+          ? "页面未绑定 GitCode，需本人在实践中心点「授权绑定」"
+          : "等待 45 秒页面仍未显示已绑定，稍后重试",
+      };
+    }
 
     // 2. 从 devdata 的 islogin 取当前登录身份，写入 localStorage['hw_user_info']，
     //    否则绑定按钮读不到身份会直接中止（表现为「请先登录华为云账号」）。
