@@ -9,6 +9,8 @@
 
 # ---------- 账号 ----------
 export HWCLOUD_ACCOUNT=main
+HOME="${HOME:-$(eval echo ~)}"
+export HOME
 
 # ---------- 码道 CLI 配置目录 ----------
 # 旧号沿用原始目录，保持不变（新号在 ~/.codeartsdoer-acct2）

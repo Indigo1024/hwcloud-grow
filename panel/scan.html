@@ -5,209 +5,339 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>华为云 · 登录状态</title>
 <style>
+  :root{
+    --bg:#0b1020; --card:#151b2e; --card2:#1b2338; --card3:#101627; --line:#28324c;
+    --txt:#e8ecf5; --dim:#8b98b8; --acc:#4c8dff; --ok:#2ecc71; --warn:#ffb020; --bad:#ff6b6b;
+    --grad:linear-gradient(135deg,#4c8dff,#7c5cff);
+  }
   *{box-sizing:border-box}
-  body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
-       background:linear-gradient(160deg,#eef2f8 0%,#f7f9fc 100%);
-       font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#252b3a;padding:24px}
-  .card{background:#fff;border-radius:20px;box-shadow:0 12px 40px rgba(20,40,80,.10);padding:32px 40px;
-        text-align:center;max-width:560px;width:100%;
-        display:flex;flex-direction:column;align-items:center}
-  .badge{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;
-         padding:6px 14px;border-radius:999px;background:#eef2f8;color:#5c6270;margin-bottom:18px}
-  .dot{width:9px;height:9px;border-radius:50%;background:#b8bfcc;flex:none}
-  .dot.ok{background:#41ba41;box-shadow:0 0 0 4px rgba(65,186,65,.16)}
-  .dot.bad{background:#f66f6a;box-shadow:0 0 0 4px rgba(246,111,106,.16)}
-  .dot.wait{background:#fa9841;box-shadow:0 0 0 4px rgba(250,152,65,.16);animation:pulse 1.4s infinite}
-  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
-  h1{font-size:23px;margin:0 0 8px;letter-spacing:-.2px}
-  .sub{color:#8a8f99;font-size:14px;margin:0 0 22px;line-height:1.6}
-  .qrwrap{display:none;margin:16px auto 0;width:min(76vw,380px);max-width:100%}
-  .qrwrap.show{display:block}
-  img{flex:none;width:100%;height:auto;max-width:100%;border:1px solid #eceff5;
-      border-radius:14px;display:block;background:#fff;margin:0 auto}
-  .tip{color:#5c6270;font-size:14px;margin-top:16px;line-height:1.8;text-align:center}
-  .tip b{color:#252b3a}
-  .countdown{margin-top:12px;font-size:14px;font-weight:600;text-align:center}
-  .countdown.fresh{color:#41ba41}
-  .countdown.soon{color:#fa9841}
-  .countdown.dead{color:#f66f6a}
-  .meta{margin-top:22px;padding-top:18px;border-top:1px solid #f0f3f8;width:100%;
-        font-size:12.5px;color:#98a0ad;line-height:1.9;text-align:left}
-  .meta code{background:#f5f7fa;padding:2px 6px;border-radius:5px;font-size:12px;color:#5c6270}
-  /* 扫码日志面板：默认收起，出问题时展开看 */
-  .logbox{margin-top:14px;width:100%;text-align:left}
-  .logbox summary{cursor:pointer;font-size:12.5px;color:#7a8494;padding:6px 0;
-                  user-select:none;-webkit-user-select:none}
-  .logbox summary:hover{color:#4c8dff}
-  .logbox pre{margin:8px 0 0;padding:10px 12px;background:#11161f;color:#c8d2e0;
-              border-radius:8px;font-size:11.5px;line-height:1.6;max-height:260px;
-              overflow:auto;white-space:pre-wrap;word-break:break-all}
-  .btn{display:inline-block;margin-top:16px;padding:9px 20px;border-radius:10px;background:#3a84ff;color:#fff;
-       font-size:14px;text-decoration:none;font-weight:500}
-  .btn:active{opacity:.85}
+  body{
+    margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:
+      radial-gradient(680px 360px at 50% -10%, rgba(76,141,255,.16), transparent 65%),
+      radial-gradient(520px 300px at 85% 105%, rgba(124,92,255,.12), transparent 65%),
+      var(--bg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    color:var(--txt);padding:20px 16px;
+  }
+  .card{
+    background:var(--card);border:1px solid var(--line);border-radius:20px;
+    box-shadow:0 20px 50px rgba(0,0,0,.38);padding:24px 26px 26px;
+    max-width:480px;width:100%;display:flex;flex-direction:column;align-items:center;
+  }
 
-  .whoami{width:100%;text-align:center;font-size:13.5px;color:#7a4b00;background:#fff4dc;border:1px solid #ffd98a;border-radius:10px;padding:9px 12px;margin-bottom:14px}
-  .whoami b{color:#c25400}
+  /* ---- 顶栏 ---- */
+  .topbar{
+    width:100%;display:flex;align-items:center;justify-content:space-between;
+    margin-bottom:18px;gap:12px;
+  }
+  .back{
+    display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--dim);
+    text-decoration:none;padding:6px 10px;margin-left:-10px;border-radius:9px;transition:.16s;
+  }
+  .back:hover{color:var(--txt);background:rgba(255,255,255,.05)}
+  .live{
+    display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--dim);
+    background:var(--card2);border:1px solid var(--line);padding:4px 10px;border-radius:999px;
+  }
+  .live i{width:6px;height:6px;border-radius:50%;background:var(--acc);display:block;animation:pulse 2s infinite}
+
   /* ---- 账号切换 ---- */
-  .acctabs{display:flex;gap:8px;margin-bottom:20px;width:100%;justify-content:center;flex-wrap:wrap}
-  .acctab{flex:1;max-width:200px;min-width:130px;border:1.5px solid #e2e8f2;background:#f7f9fc;border-radius:12px;
-          padding:10px 12px;cursor:pointer;font:inherit;color:#5c6270;text-align:center;transition:.18s}
-  .acctab:hover{border-color:#c3d4ee;background:#eef4ff}
-  .acctab.on{border-color:#3a84ff;background:linear-gradient(135deg,#eaf2ff,#f2f0ff);color:#252b3a}
-  .acctab .an{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .acctab .as{font-size:11.5px;margin-top:2px;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .acctabs{display:flex;gap:8px;margin-bottom:20px;width:100%}
+  .acctab{
+    flex:1;min-width:0;border:1.5px solid var(--line);background:var(--card2);border-radius:12px;
+    padding:11px 12px;cursor:pointer;font:inherit;color:var(--dim);text-align:left;
+    transition:.18s;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  }
+  .acctab:hover{border-color:#3a4a6e;color:var(--txt)}
+  .acctab.on{
+    border-color:var(--acc);color:var(--txt);
+    background:linear-gradient(135deg,rgba(76,141,255,.16),rgba(124,92,255,.12));
+    box-shadow:0 4px 16px rgba(76,141,255,.14);
+  }
+  .acctab .info{min-width:0}
+  .acctab .an{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .acctab .as{font-size:11.5px;margin-top:2px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .acctab.on .as{color:#9fb8eb}
+  .acctab .mark{width:8px;height:8px;border-radius:50%;background:#3a4a6e;flex:none}
+  .acctab.on .mark{background:var(--acc);box-shadow:0 0 8px var(--acc)}
+
+  /* ---- 状态徽章与反馈 ---- */
+  .badge{
+    display:inline-flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;
+    padding:7px 16px;border-radius:999px;background:var(--card2);border:1px solid var(--line);
+    color:var(--txt);margin-bottom:6px;
+  }
+  .badge.ok{background:rgba(46,204,113,.12);border-color:rgba(46,204,113,.32);color:#6ef0a4}
+  .badge.wait{background:rgba(255,176,32,.12);border-color:rgba(255,176,32,.32);color:#ffd075}
+  .badge.bad{background:rgba(255,107,107,.12);border-color:rgba(255,107,107,.35);color:#ff9b9b}
+  .dot{width:8px;height:8px;border-radius:50%;background:#6b7794;flex:none}
+  .dot.ok{background:var(--ok);box-shadow:0 0 0 4px rgba(46,204,113,.18)}
+  .dot.bad{background:var(--bad);box-shadow:0 0 0 4px rgba(255,107,107,.18)}
+  .dot.wait{background:var(--warn);box-shadow:0 0 0 4px rgba(255,176,32,.18);animation:pulse 1.4s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.32}}
+
+  .errcard{
+    display:none;width:100%;margin-top:12px;padding:12px 14px;border-radius:12px;
+    background:rgba(255,107,107,.10);border:1px solid rgba(255,107,107,.32);text-align:left;
+  }
+  .errcard.show{display:block}
+  .errcard h1{font-size:14px;font-weight:600;color:#ff9b9b;margin:0 0 4px}
+  .errcard .sub{font-size:12.5px;color:#f3c4c4;margin:0;line-height:1.55}
+
+  /* ---- 二维码面板（仅需扫码时展示，含内嵌身份目标行） ---- */
+  .qrpanel{
+    display:none;width:100%;margin-top:16px;padding:16px;border-radius:16px;
+    background:var(--card2);border:1px solid var(--line);
+    flex-direction:column;align-items:center;
+  }
+  .qrpanel.show{display:flex}
+  .target-row{
+    width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:8px 12px;margin-bottom:14px;border-radius:10px;
+    background:rgba(76,141,255,.10);border:1px solid rgba(76,141,255,.24);
+    font-size:12.5px;color:#c9dcff;
+  }
+  .target-row .t-main{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .target-row b{color:#fff;font-weight:600}
+  .target-row .t-id{color:#94b6f7;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;margin-left:6px}
+  .target-row .t-guard{
+    flex:none;font-size:11px;padding:2px 7px;border-radius:999px;
+    background:rgba(46,204,113,.15);color:#78eba8;border:1px solid rgba(46,204,113,.25);
+  }
+  .qrwrap{
+    width:min(68vw,270px);max-width:100%;padding:12px;background:#fff;
+    border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.28);
+  }
+  .qrwrap img{width:100%;height:auto;display:block;border-radius:6px}
+  .tip{color:var(--dim);font-size:13px;margin:14px 0 0;line-height:1.7;text-align:center}
+  .tip b{color:var(--txt);font-weight:600}
+  .countdown{margin:8px 0 0;font-size:12.5px;font-weight:600;text-align:center;font-variant-numeric:tabular-nums}
+  .countdown.fresh{color:#6ef0a4}
+  .countdown.soon{color:#ffd075}
+  .countdown.dead{color:#ff9b9b}
+
+  /* ---- 状态信息 2x2 网格 ---- */
+  .meta{
+    margin-top:18px;width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;
+  }
+  .mcell{
+    background:var(--card3);border:1px solid rgba(40,50,76,.75);border-radius:10px;
+    padding:9px 11px;text-align:left;min-width:0;
+  }
+  .mcell .k{font-size:11px;color:var(--dim);margin-bottom:3px}
+  .mcell code{
+    display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+    font-size:11.5px;color:var(--txt);font-variant-numeric:tabular-nums;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+
+  /* ---- 扫码日志面板（整行卡片式可点击展开） ---- */
+  .logbox{
+    margin-top:14px;width:100%;border:1px solid var(--line);border-radius:12px;
+    background:var(--card3);overflow:hidden;text-align:left;
+  }
+  .logbox summary{
+    list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:11px 14px;font-size:12.5px;font-weight:500;color:var(--dim);
+    user-select:none;-webkit-user-select:none;transition:.16s;
+  }
+  .logbox summary::-webkit-details-marker{display:none}
+  .logbox summary:hover{color:var(--txt);background:rgba(255,255,255,.03)}
+  .logbox[open] summary{color:var(--txt);border-bottom:1px solid rgba(40,50,76,.75)}
+  .log-left{display:flex;align-items:center;gap:8px;min-width:0}
+  .log-arrow{
+    display:inline-block;font-size:10px;color:var(--dim);transition:transform .18s;
+  }
+  .logbox[open] .log-arrow{transform:rotate(90deg);color:var(--acc)}
+  .log-src{
+    font-size:11px;color:#6f7d9e;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px;
+  }
+  .log-body{padding:10px 12px 12px}
+  .log-bar{display:flex;justify-content:flex-end;margin-bottom:6px}
+  .log-refresh{
+    border:1px solid var(--line);background:var(--card2);color:var(--dim);border-radius:7px;
+    font-size:11.5px;padding:3px 9px;cursor:pointer;font:inherit;transition:.15s;
+  }
+  .log-refresh:hover{border-color:var(--acc);color:var(--txt)}
+  .logbox pre{
+    margin:0;padding:10px 12px;background:#080c17;color:#c8d4ec;border:1px solid rgba(40,50,76,.6);
+    border-radius:9px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+    font-size:11.5px;line-height:1.6;max-height:260px;overflow:auto;
+    white-space:pre-wrap;word-break:break-all;
+  }
+
+  @media(max-width:440px){
+    .card{padding:18px 16px 20px;border-radius:16px}
+    .meta{grid-template-columns:1fr}
+    .target-row{flex-wrap:wrap}
+  }
 </style>
 </head>
 <body>
   <div class="card">
-    <!-- 账号切换：两个号各有独立守护实例与二维码文件，切过去就是扫那个号的码 -->
+    <div class="topbar">
+      <a class="back" href="./">← 返回积分面板</a>
+      <span class="live"><i></i>每 3 秒自动刷新</span>
+    </div>
+
+    <!-- 账号切换：各账号独立守护与二维码文件 -->
     <div class="acctabs" id="acctabs"></div>
 
-    <div class="whoami" id="whoami"></div>
-    <div class="badge"><span class="dot" id="dot"></span><span id="badgeText">检查中…</span></div>
-    <h1 id="title">华为云登录态</h1>
-    <p class="sub" id="sub">正在读取状态…</p>
+    <div class="badge" id="badge"><span class="dot" id="dot"></span><span id="badgeText">检查中…</span></div>
 
-    <div class="qrwrap" id="qrwrap">
-      <img id="q" src="scan-qr.png" alt="二维码">
+    <div class="errcard" id="errcard">
+      <h1 id="title">华为云登录态</h1>
+      <p class="sub" id="sub">正在读取状态…</p>
     </div>
 
-    <p class="tip" id="tip" style="display:none">
-      请用手机 <b>「华为云」APP</b> 扫一扫<br>扫码后请在手机上点击 <b>「确认登录」</b>
-    </p>
-    <p class="countdown" id="cd" style="display:none">-</p>
+    <div class="qrpanel" id="qrpanel">
+      <div class="target-row" id="whoami"></div>
+      <div class="qrwrap" id="qrwrap">
+        <img id="q" src="scan-qr.png" alt="二维码">
+      </div>
+      <p class="tip" id="tip">
+        请用手机 <b>「华为云」APP</b> 扫码并在手机上点击 <b>「确认登录」</b>
+      </p>
+      <p class="countdown" id="cd" style="display:none">-</p>
+    </div>
 
     <div class="meta">
-      <div>状态：<code id="mStatus">-</code></div>
-      <div>二维码：<code id="mQr">-</code></div>
-      <div>最后检查：<code id="mChecked">-</code></div>
-      <div>最后登录：<code id="mLogin">-</code></div>
-      <div>本页每 3 秒自动刷新</div>
+      <div class="mcell"><div class="k">当前状态</div><code id="mStatus">-</code></div>
+      <div class="mcell"><div class="k">二维码</div><code id="mQr">-</code></div>
+      <div class="mcell"><div class="k">最后检查</div><code id="mChecked">-</code></div>
+      <div class="mcell"><div class="k">最后登录</div><code id="mLogin">-</code></div>
     </div>
 
-    <!-- 扫码日志：失败时最有用的东西。默认收起，出问题时点开看。 -->
+    <!-- 扫码 / 守护日志：点击整行展开 -->
     <details class="logbox" id="logbox">
-      <summary>查看扫码日志（出问题时看这里）</summary>
-      <pre id="logtext">加载中…</pre>
+      <summary>
+        <span class="log-left"><span class="log-arrow">▶</span><span>查看扫码日志</span></span>
+        <span class="log-src" id="logSrc">点击展开</span>
+      </summary>
+      <div class="log-body">
+        <div class="log-bar">
+          <button type="button" class="log-refresh" id="logRefresh">刷新日志</button>
+        </div>
+        <pre id="logtext">加载中…</pre>
+      </div>
     </details>
   </div>
 
 <script>
+var badge = document.getElementById('badge');
 var dot = document.getElementById('dot');
 var badgeText = document.getElementById('badgeText');
+var errcard = document.getElementById('errcard');
 var title = document.getElementById('title');
 var sub = document.getElementById('sub');
+var qrpanel = document.getElementById('qrpanel');
 var qrwrap = document.getElementById('qrwrap');
 var tip = document.getElementById('tip');
 var img = document.getElementById('q');
+var logbox = document.getElementById('logbox');
+var logtext = document.getElementById('logtext');
+var logSrc = document.getElementById('logSrc');
+var logRefreshBtn = document.getElementById('logRefresh');
 
 var VIEW = {
-  valid:      { cls:'ok',   badge:'✅ 登录态有效',   title:'一切正常', sub:'定时任务可正常执行，无需操作。' },
-  done:       { cls:'ok',   badge:'✅ 刚刚登录成功', title:'登录成功', sub:'登录态已保存，定时任务恢复运行。' },
-  checking:   { cls:'wait', badge:'⏳ 正在检查',     title:'正在检查登录态…', sub:'请稍候。' },
-  'need-scan':{ cls:'bad',  badge:'⚠️ 需要扫码',     title:'请扫码登录', sub:'登录态已失效，扫码后自动恢复。', qr:true },
-  waiting:    { cls:'wait', badge:'⏳ 等待扫码',     title:'请扫码登录', sub:'二维码过期后会自动换成新码，随时可扫。', qr:true },
-  scanned:    { cls:'wait', badge:'📱 已扫描',       title:'请在手机上确认', sub:'在「华为云」APP 里点击「确认登录」。', qr:true },
-  confirmed:  { cls:'wait', badge:'🎉 已确认',       title:'正在完成登录…', sub:'马上就好。' },
-  expired:    { cls:'wait', badge:'♻️ 二维码已刷新', title:'请扫描最新二维码', sub:'上一个二维码已过期，下面是新码。', qr:true },
-  error:      { cls:'bad',  badge:'❌ 出错',         title:'守护进程异常', sub:'请查看服务日志。' }
+  valid:      { cls:'ok',   badge:'登录态有效',       title:'一切正常',       sub:'定时任务可正常执行，无需操作。' },
+  done:       { cls:'ok',   badge:'刚刚登录成功',     title:'登录成功',       sub:'登录态已保存，定时任务恢复运行。' },
+  checking:   { cls:'wait', badge:'正在检查登录态',   title:'正在检查登录态…', sub:'请稍候。' },
+  'need-scan':{ cls:'bad',  badge:'需要扫码登录',     title:'请扫码登录',     sub:'登录态已失效，扫码后自动恢复。', qr:true },
+  waiting:    { cls:'wait', badge:'等待扫码',         title:'请扫码登录',     sub:'二维码过期后会自动换成新码，随时可扫。', qr:true },
+  scanned:    { cls:'wait', badge:'已扫描，待手机确认', title:'请在手机上确认', sub:'在「华为云」APP 里点击「确认登录」。', qr:true },
+  confirmed:  { cls:'wait', badge:'已确认，正在换票', title:'正在完成登录…',   sub:'马上就好。' },
+  expired:    { cls:'wait', badge:'二维码已刷新',     title:'请扫描最新二维码', sub:'上一个二维码已过期，下面是新码。', qr:true },
+  error:      { cls:'bad',  badge:'登录异常',         title:'需要处理',       sub:'请查看下方日志。' }
 };
 
-/** 二维码有效期（毫秒），与 login-daemon 的 QR_TTL_MS 保持一致 */
 var QR_TTL_MS = 110000;
 
 function fmt(ts){
   if(!ts) return '-';
   var d = new Date(ts);
   var p = function(n){ return (n<10?'0':'')+n; };
-  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+  return (d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
 }
 
-/** 当前展示的二维码生成时间（用于本地倒计时，不必每次轮询都重置） */
 var qrAt = 0;
-
-/**
- * 当前账号。主号沿用 scan-status.json / scan-qr.png，
- * 其余账号为 scan-status-<id>.json / scan-qr-<id>.png —— 与采集脚本
- * accounts.mjs 的 suffixFor 规则一致，这里必须同步。
- */
 var ACC_IDS = [];
 var ACC_META = {};
 var current = localStorage.getItem('hwcloud-acc') || 'main';
-
-// 支持 ?acc=<id>：面板的「＋ 加账号」会带参数打开本页，
-// 此时直接显示该账号的二维码，**不要求它已在账号清单里**——
-// 因为"加账号"的场景就是账号还没登记（2026-11-11 需求）。
 var paramAcc = new URLSearchParams(location.search).get('acc');
 if (paramAcc) current = paramAcc;
 
 function statusFile(){ return current === 'main' ? 'scan-status.json' : 'scan-status-' + current + '.json'; }
 function qrFile(at){ return (current === 'main' ? 'scan-qr.png' : 'scan-qr-' + current + '.png') + '?t=' + at; }
 
-async function loadIndex(){
-  var idx = null;
-  try {
-    var r = await fetch('points-index.json?t=' + Date.now(), {cache:'no-store'});
-    if (r.ok) idx = await r.json();
-  } catch(e) { /* 索引缺失时退回只显示主号 */ }
-  // ⚠️ 注意空数组是真值：`[] || ['main']` 的结果是 `[]`，不是 `['main']`。
-  // 全新安装时 accountOrder 就是空数组，这里若不显式判长度，
-  // 下面的 current = ACC_IDS[0] 会把账号名变成 undefined，
-  // 于是页面去请求 scan-status-undefined.json（404），整个扫码页失效
-  // —— 这就是"新装之后加不了账号"的直接原因（2026-11-13 定位）。
-  var order = (idx && Array.isArray(idx.accountOrder)) ? idx.accountOrder : [];
-  ACC_IDS = order.length ? order.slice() : ['main'];
-  ACC_META = (idx && idx.accounts) || {};
-  // 带 ?acc= 进来时把该账号临时加入标签（即使尚未登记），便于用户看到进度
-  if (paramAcc && ACC_IDS.indexOf(paramAcc) < 0) ACC_IDS = ACC_IDS.concat([paramAcc]);
-  if (!current || ACC_IDS.indexOf(current) < 0) current = ACC_IDS[0];
-  renderTabs();
-  renderBanner();
-}
-
-// 固定角色名：不能用华为云昵称当标题。串号时两个号昵称一样（都显示「…64」），
-// 用户根本分不清该扫哪个，2026-11-30 就因此把主号扫进了账号 2 的码。
 var FIXED_NAME = { main: '主号', acct2: '账号 2' };
-// 各号对应的华为云账号名提示：来自本机数据目录 account-hints.json（不进仓库），缺失就不显示
+// 本机数据目录 account-hints.json（不进仓库），缺失时不显示真实账号名
 var FIXED_REAL = {};
-fetch('account-hints.json?t=' + Date.now(), {cache:'no-store'}).then(function(r){return r.ok?r.json():{};}).then(function(j){ FIXED_REAL = j || {}; renderBanner(); }).catch(function(){});
+fetch('account-hints.json?t=' + Date.now(), {cache:'no-store'})
+  .then(function(r){ return r.ok ? r.json() : {}; })
+  .then(function(j){ FIXED_REAL = j || {}; renderTarget(); })
+  .catch(function(){});
+
 function roleName(id){
   if (FIXED_NAME[id]) return FIXED_NAME[id];
   var m = ACC_META[id] || {};
   return m.label || ('账号 ' + id);
 }
-function esc(t){ return String(t).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function esc(t){
+  return String(t).replace(/[&<>"']/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+async function loadIndex(){
+  var idx = null;
+  try {
+    var r = await fetch('points-index.json?t=' + Date.now(), {cache:'no-store'});
+    if (r.ok) idx = await r.json();
+  } catch(e) {}
+  var order = (idx && Array.isArray(idx.accountOrder)) ? idx.accountOrder : [];
+  ACC_IDS = order.length ? order.slice() : ['main'];
+  ACC_META = (idx && idx.accounts) || {};
+  if (paramAcc && ACC_IDS.indexOf(paramAcc) < 0) ACC_IDS = ACC_IDS.concat([paramAcc]);
+  if (!current || ACC_IDS.indexOf(current) < 0) current = ACC_IDS[0];
+  renderTabs();
+  renderTarget();
+}
 
 function renderTabs(){
   var box = document.getElementById('acctabs');
-  if (ACC_IDS.length <= 1 && !paramAcc) { box.style.display = 'none'; renderBanner(); return; }
+  if (ACC_IDS.length <= 1 && !paramAcc) { box.style.display = 'none'; renderTarget(); return; }
   box.style.display = '';
   box.innerHTML = ACC_IDS.map(function(id){
     var m = ACC_META[id] || {};
-    var real = m.nickname && m.nickname !== m.label ? m.nickname : '';
     var has = typeof m.beans === 'number';
-    var sub = has ? (m.beans + ' 分') : '未登录';
-    return '<button class="acctab' + (id === current ? ' on' : '') + '" data-id="' + esc(id) + '">' +
-      '<div class="an">' + esc(roleName(id)) + '</div><div class="as">' + sub + '</div></button>';
+    var subTxt = has ? (m.beans + ' 分') : '待采集';
+    return '<button type="button" class="acctab' + (id === current ? ' on' : '') + '" data-id="' + esc(id) + '">' +
+      '<div class="info"><div class="an">' + esc(roleName(id)) + '</div><div class="as">' + subTxt + '</div></div>' +
+      '<span class="mark"></span></button>';
   }).join('');
   Array.prototype.forEach.call(box.querySelectorAll('.acctab'), function(b){
     b.onclick = function(){
       if (b.dataset.id === current) return;
       current = b.dataset.id;
       localStorage.setItem('hwcloud-acc', current);
-      qrAt = 0;                  // 换账号后二维码要重新拉，不能沿用上一个号的缓存
+      qrAt = 0;
       renderTabs();
-      renderBanner();
+      renderTarget();
       poll();
+      if (logbox && logbox.open) refreshLog();
     };
   });
 }
 
-function renderBanner(){
+function renderTarget(){
   var el = document.getElementById('whoami');
   if (!el) return;
-  var real = FIXED_REAL[current] ? '（' + esc(FIXED_REAL[current]) + '）' : '';
-  el.innerHTML = '正在为 <b>' + esc(roleName(current)) + '</b> 登录，请用该号自己的华为云账号' + real + '扫码。扫错会被拒绝，不会覆盖。';
+  var real = FIXED_REAL[current] ? '<span class="t-id">' + esc(FIXED_REAL[current]) + '</span>' : '';
+  el.innerHTML = '<div class="t-main">扫码目标：<b>' + esc(roleName(current)) + '</b>' + real + '</div>' +
+                 '<span class="t-guard">防串号校验</span>';
 }
 
 function tickCountdown(){
@@ -217,13 +347,13 @@ function tickCountdown(){
   var left = Math.round((qrAt + QR_TTL_MS - Date.now()) / 1000);
   if (left <= 0) {
     cd.className = 'countdown dead';
-    cd.textContent = '♻️ 本码已过期，正在生成新码…（请刷新查看）';
+    cd.textContent = '本码已过期，正在生成新码…';
   } else if (left <= 20) {
     cd.className = 'countdown soon';
-    cd.textContent = '⏱ 本码还剩 ' + left + ' 秒过期';
+    cd.textContent = '即将过期，剩余 ' + left + ' 秒';
   } else {
     cd.className = 'countdown fresh';
-    cd.textContent = '✅ 本码有效，还剩 ' + left + ' 秒';
+    cd.textContent = '二维码有效，剩余 ' + left + ' 秒';
   }
 }
 
@@ -231,20 +361,18 @@ function render(j){
   var st = j && j.status ? j.status : 'checking';
   var v = VIEW[st] || VIEW.checking;
 
+  badge.className = 'badge ' + v.cls;
   dot.className = 'dot ' + v.cls;
   badgeText.textContent = v.badge;
-  // 状态徽章已经说明了「有效/等待/出错」，正常和等待扫码时不再重复显示大标题；
-  // 只有出错（含扫错号被拒）才展示详细原因，避免页面信息堆叠。
-  var showText = (v.cls === 'bad' && !v.qr) || (j && j.status === 'error');
-  title.style.display = showText ? '' : 'none';
-  sub.style.display = (showText || (j && j.status === 'error')) ? '' : 'none';
+
+  var showErr = (v.cls === 'bad' && !v.qr) || st === 'error';
+  errcard.className = showErr ? 'errcard show' : 'errcard';
   title.textContent = v.title;
   sub.textContent = j && j.message ? j.message : v.sub;
 
   if (v.qr) {
-    qrwrap.classList.add('show');
-    tip.style.display = 'block';
-    // qrAt 变化说明守护换了新码，此时才需要重新拉图（加时间戳防缓存）
+    qrpanel.classList.add('show');
+    renderTarget();
     var at = (j && j.qrAt) || 0;
     if (at && at !== qrAt) {
       qrAt = at;
@@ -254,8 +382,7 @@ function render(j){
       img.src = qrFile(Date.now());
     }
   } else {
-    qrwrap.classList.remove('show');
-    tip.style.display = 'none';
+    qrpanel.classList.remove('show');
     qrAt = 0;
   }
 
@@ -264,50 +391,64 @@ function render(j){
   document.getElementById('mChecked').textContent = fmt(j && j.checkedAt);
   document.getElementById('mLogin').textContent = fmt(j && j.loginAt);
   tickCountdown();
-  refreshLog();
+  if (logbox && logbox.open) refreshLog();
 }
 
-/**
- * 拉扫码日志。只在用户展开日志面板时才请求，避免每 3 秒无谓地读文件。
- */
-var logLoaded = false;
-async function refreshLog() {
-  var box = document.getElementById('logbox');
-  if (!box || !box.open) return;
+async function refreshLog(){
+  if (!logbox || !logbox.open) return;
   try {
-    var r = await fetch('api/scan-log?acc=' + encodeURIComponent(current) + '&t=' + Date.now(),
-                        { cache: 'no-store' });
+    var r = await fetch('api/scan-log?acc=' + encodeURIComponent(current) + '&t=' + Date.now(), { cache: 'no-store' });
     var j = await r.json();
-    var pre = document.getElementById('logtext');
-    if (!j.ok) { pre.textContent = '读取失败：' + (j.error || r.status); return; }
-    pre.textContent = (j.lines && j.lines.length)
+    if (!j.ok) {
+      logSrc.textContent = '读取失败';
+      logtext.textContent = '读取失败：' + (j.error || r.status);
+      return;
+    }
+    logSrc.textContent = j.source || '无日志文件';
+    logtext.textContent = (j.lines && j.lines.length)
       ? j.lines.join('\n')
-      : '（还没有日志——如果一直停在等待扫码，多半是没装浏览器依赖或没有 X server，'
-        + '请先运行 node control/doctor.mjs 检查）';
+      : (j.note || '当前还没有扫码或守护日志。');
+    logtext.scrollTop = logtext.scrollHeight;
   } catch (e) {
-    document.getElementById('logtext').textContent = '读取失败：' + String(e).slice(0, 80);
+    logSrc.textContent = '请求异常';
+    logtext.textContent = '读取失败：' + String(e).slice(0, 120);
   }
 }
-// 展开时立即拉一次
-document.addEventListener('DOMContentLoaded', function () {
-  var box = document.getElementById('logbox');
-  if (box) box.addEventListener('toggle', function () { if (box.open) refreshLog(); });
-});
+
+if (logbox) {
+  logbox.addEventListener('toggle', function () {
+    if (logbox.open) {
+      logSrc.textContent = '加载中…';
+      refreshLog();
+    } else {
+      logSrc.textContent = '点击展开';
+    }
+  });
+}
+if (logRefreshBtn) {
+  logRefreshBtn.addEventListener('click', function (e) {
+    e.stopPropagation();
+    refreshLog();
+  });
+}
 
 function poll(){
   fetch(statusFile() + '?t=' + Date.now(), {cache:'no-store'})
     .then(function(r){ return r.json(); })
     .then(render)
     .catch(function(){
+      badge.className = 'badge bad';
       dot.className = 'dot bad';
-      badgeText.textContent = '❌ 无法读取状态';
+      badgeText.textContent = '无法读取状态';
+      errcard.className = 'errcard show';
       title.textContent = '状态文件不可用';
-      // 新号没登录过时状态文件还不存在，这属于正常初始状态，不该说成服务故障
       sub.textContent = current === 'main'
-        ? '请确认 HTTP 服务与登录守护进程都在运行。'
-        : '该账号还没有生成过二维码，登录守护重启后会自动出现。';
+        ? '请确认面板服务与登录守护进程都在运行。'
+        : '该账号还没有生成过二维码，登录守护启动后会自动出现。';
+      qrpanel.classList.remove('show');
     });
 }
+
 loadIndex().then(poll);
 setInterval(poll, 3000);
 setInterval(tickCountdown, 1000);

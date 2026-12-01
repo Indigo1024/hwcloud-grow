@@ -344,6 +344,23 @@ function triggerDailyRun() {
   }
 }
 
+/** 扫码登录成功并释放浏览器锁后，立刻后台拉起一次积分采集，避免面板一直停在「待采集」 */
+function triggerPointsRefresh() {
+  const dir = process.cwd();
+  try {
+    const child = spawn("/bin/bash", ["scripts/refresh-points.sh"], {
+      cwd: dir,
+      detached: true,
+      stdio: ["ignore", "ignore", "ignore"],
+      env: { ...process.env, HWCLOUD_ACCOUNT: ACCOUNT_ID },
+    });
+    child.unref();
+    log(`🔄 已后台触发首次积分采集（refresh-points.sh，账号 ${ACCOUNT_ID}）`);
+  } catch (e) {
+    log(`⚠️ 触发积分采集失败: ${String(e).slice(0, 80)}`);
+  }
+}
+
 /** 拉起扫码流程：无限刷新二维码，直到扫码成功（进程被终止才结束）
  *
  *  例外：--once（cron 的单次自检）下必须有上限。
@@ -370,14 +387,16 @@ async function runQrLogin() {
       log("⚠️ 未能取得浏览器互斥锁（另有进程在访问华为云），本次不拉起扫码");
       return false;
     }
+    let r;
     try {
-      const r = await runQrLoginInner();
+      r = await runQrLoginInner();
       // "yield" = 该放锁让位给保活了，外层循环会重新取锁继续
       if (r === "yield") continue;
-      return r;
     } finally {
       releaseBrowserLock();
     }
+    if (r === true) triggerPointsRefresh();
+    return r;
   }
 }
 

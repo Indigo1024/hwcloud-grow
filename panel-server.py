@@ -144,19 +144,31 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             acc = urllib.parse.unquote(path[len("/api/harmony-status/"):])
             return self._harmony_status(acc)
         if path == "/api/scan-log":
-            # 读取扫码过程的日志（scan-login-<acc>.log）。
-            # 用途：扫码失败时用户能在面板上直接看到原因（缺 Xvfb、缺依赖、页面改版…），
-            # 而不是对着"一直在等待扫码"干着急。
+            # 读取扫码/守护日志：优先 scan-login-<acc>.log（面板「加账号」生成），
+            # 若不存在或比常驻守护日志更旧，则自动回落读取对应 runner 的最新 login-daemon 日志。
+            import glob as _glob
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             acc = (qs.get("acc") or ["main"])[0]
-            lp = os.path.join(STATIC_DIR, f"scan-login-{acc}.log")
+            if not re.match(r"^[a-zA-Z0-9_-]{1,32}$", acc):
+                return self._json({"ok": False, "error": "非法账号标识"}, 400)
+            cands = []
+            scan_lp = os.path.join(STATIC_DIR, f"scan-login-{acc}.log")
+            if os.path.isfile(scan_lp):
+                cands.append(scan_lp)
+            runner_dir = "runner2" if acc == "acct2" else "runner"
+            daemon_glob = os.path.join(ROOT, runner_dir, "logs", f"login-daemon-{acc}-*.log")
+            for fp in _glob.glob(daemon_glob):
+                if os.path.isfile(fp):
+                    cands.append(fp)
+            if not cands:
+                return self._json({"ok": True, "acc": acc, "lines": [], "note": "还没有扫码或守护日志"})
+            # 选最近更新的那份日志
+            cands.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+            lp = cands[0]
             try:
                 with open(lp, "r", errors="replace") as f:
-                    # 只取尾部若干行：日志会随轮次增长，全量没必要
                     lines = f.read().splitlines()[-80:]
-                return self._json({"ok": True, "acc": acc, "lines": lines})
-            except FileNotFoundError:
-                return self._json({"ok": True, "acc": acc, "lines": [], "note": "还没有扫码日志"})
+                return self._json({"ok": True, "acc": acc, "source": os.path.basename(lp), "lines": lines})
             except OSError as e:
                 return self._json({"ok": False, "error": f"读取失败：{e}"}, 500)
         if path == "/api/scan-files":

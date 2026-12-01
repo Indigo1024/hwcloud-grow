@@ -13,6 +13,8 @@
 # ---------- 账号 ----------
 # 不读外部环境变量：漏设也不能退回主号，否则就是串号。
 export HWCLOUD_ACCOUNT=acct2
+HOME="${HOME:-$(eval echo ~)}"
+export HOME
 
 # ---------- 码道 CLI 配置目录（按账号隔离，本次修复的核心）----------
 # 该目录下有独立的 cli-data/auth.json，身份已换成新号。
