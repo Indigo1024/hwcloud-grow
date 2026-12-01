@@ -701,19 +701,38 @@ async function load() {
   $("links").innerHTML = items.map(([n, u]) =>
     `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)} ↗</a>`).join("");
 
+function fmtFlowTime(t) {
+  if (t == null || t === "") return "";
+  if (typeof t === "number" || /^\d{10,13}$/.test(String(t))) {
+    const ms = Number(t) < 1e12 ? Number(t) * 1000 : Number(t);
+    const d = new Date(ms);
+    if (!isNaN(d.getTime())) {
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Shanghai",
+        month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: false,
+      }).formatToParts(d);
+      const g = (k) => (parts.find((p) => p.type === k) || {}).value || "00";
+      return `${g("month")}-${g("day")} ${g("hour")}:${g("minute")}`;
+    }
+  }
+  return String(t).slice(5, 16);
+}
+
   // 每日增量图
   const daily = (d.daily || []).slice(-30);
   if (!daily.length) {
     $("chart").innerHTML = '<div class="empty">暂无历史数据（明天起会累积）</div>';
   } else {
-    const max = Math.max(...daily.map((x) => Math.max(x.delta, 0)), 10);
+    const max = Math.max(...daily.map((x) => Math.max(Number(x.delta) || 0, 0)), 10);
     let showNum = false;
     const render = () => {
       $("chart").innerHTML = `<div class="barscroll"><div class="bars">` + daily.map((x) => {
-        const h = Math.max((Math.max(x.delta, 0) / max) * 78, 3);
-        return `<div class="b" style="height:${h}px" title="${esc(x.date)} +${x.delta}">
-          ${showNum ? `<em>+${x.delta}</em>` : ""}
-          <span>${esc(x.date.slice(5))}</span></div>`;
+        const dv = Number(x.delta) || 0;
+        const h = Math.max((Math.max(dv, 0) / max) * 78, 3);
+        return `<div class="b" style="height:${h}px" title="${esc(x.date)} +${dv}">
+          ${showNum ? `<em>+${dv}</em>` : ""}
+          <span>${esc(String(x.date || "").slice(5))}</span></div>`;
       }).join("") + `</div></div>`;
     };
     render();
@@ -737,7 +756,7 @@ async function load() {
   const flows = d.recentFlows || [];
   $("flows").innerHTML = flows.length
     ? flows.map((x) => `<tr>
-        <td class="t">${esc((x.time || "").slice(5, 16))}</td>
+        <td class="t">${esc(fmtFlowTime(x.time))}</td>
         <td>${esc(x.source)}</td>
         <td class="pts${x.points < 0 ? " neg" : ""}">${x.points > 0 ? "+" : ""}${x.points}</td>
       </tr>`).join("")
@@ -745,10 +764,10 @@ async function load() {
 }
 
 async function boot() {
-  await loadIndex();     // 先定下 current 是哪个账号
-  await load();
-  loadGitCode();         // 再读 GitCode 状态，否则拿到的是空账号文件名
-  initControl();         // 运行控制区（跟随 current 账号）
+  try { await loadIndex(); } catch (e) { console.error("loadIndex:", e); }
+  try { await load(); } catch (e) { console.error("load:", e); }
+  try { loadGitCode(); } catch (e) { console.error("loadGitCode:", e); }
+  try { initControl(); } catch (e) { console.error("initControl:", e); }
 }
 boot();
 setInterval(load, 60000);   // 每分钟自动刷新当前账号

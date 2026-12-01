@@ -117,9 +117,23 @@ async function main() {
       process.exit(3);
     }
     const flows = await api.bonusFlow(60);
-    if (flows === null) throw new Error("新版流水查询失败，保留旧快照，不将未知收益写成零");
+    if (flows === null) {
+      if (/network-flap|api-error:0/.test(String(api.lastError || ""))) {
+        log(`⚠️ [${ACCOUNT_ID}] 流水查询网络抖动（${api.lastError}），保留上次数据`);
+        try { await browser.close(); } catch {}
+        process.exit(0);
+      }
+      throw new Error("新版流水查询失败，保留旧快照，不将未知收益写成零");
+    }
     const mine = await api.myMissions();
-    if (mine.error) throw new Error(`新版任务查询失败：${mine.error}`);
+    if (mine.error) {
+      if (/network-flap|api-error:0/.test(String(mine.error))) {
+        log(`⚠️ [${ACCOUNT_ID}] 任务查询网络抖动（${mine.error}），保留上次数据`);
+        try { await browser.close(); } catch {}
+        process.exit(0);
+      }
+      throw new Error(`新版任务查询失败：${mine.error}`);
+    }
     const nickname = await readNickname(api);
     const today = shanghaiDate();
     const todayStr = today.replace(/\//g, "-");
@@ -143,7 +157,10 @@ async function main() {
     // 早期版本用余额差 (beams - prev.beans) 做 delta，同一天多次采集、
     // 或中间某天没采集时会把差额算到错误的日子上，导致增量为负/虚高。
     const flowByDate = new Map();
+    const isMigrationFlow = (f) => /历史积分迁移|积分迁移/.test(String(f.source || ""));
     for (const f of flows) {
+      // 跳过一次性「历史积分迁移」结转，否则迁移当天会显示 +2000 把整张每日增量图压扁
+      if (isMigrationFlow(f)) continue;
       // 同样要换算时区：明细的 time 是 UTC，按 UTC 日期分组会和
       // 「上海日期」的历史快照对不齐（凌晨的记录落到前一天）。
       const d = utcToShanghaiDate(f.time);
