@@ -351,11 +351,22 @@ async function main() {
       await gotoWithRetry(page, LOGIN_SERVICE).catch(() => {});
       await sleep(5000);
 
-      await saveAuthState(ctx, AUTH_FILE);
-
-      // 5) 校验真的登录上了（不是只看 cookie 存在）
+      // 5) 先校验身份再落盘：扫错号（用 A 号扫了 B 号的码）时绝不能覆盖已有登录态
       const { probeGrowSession } = await import('../runner/scripts/grow-session.mjs');
+      const { checkIdentity } = await import('../runner/scripts/identity-guard.mjs');
       const loginProbe = await probeGrowSession(page);
+      if (loginProbe.ok === true) {
+        const idc = checkIdentity(accountId, loginProbe.iamId, { pin: false });
+        if (!idc.ok) {
+          writeStatus({ status: "error", ok: false, message: `扫的不是这个账号：${idc.detail}` });
+          log(`🚫 身份不符，已拒绝保存（${idc.reason}）：${idc.detail}`);
+          await browser.close().catch(() => {});
+          release(accountId);
+          return 3;
+        }
+        checkIdentity(accountId, loginProbe.iamId); // 通过后绑定
+      }
+      await saveAuthState(ctx, AUTH_FILE);
       const ok = loginProbe.ok === true;
       if (ok) {
         // 6) **登记到面板账号清单**（关键一步）

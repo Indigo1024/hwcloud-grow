@@ -40,7 +40,7 @@ export PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 WORKSPACE="${GALLERY_WORKSPACE:-$HOME/.codeartsdoer/agent-workspace-acct2}"
 SKILL_DIR="${GALLERY_SKILL_DIR:-$HOME/.codeartsdoer-acct2/skills/huawei-cloud-publish-work-to-gallery/scripts}"
-TRAINING_CAMP_ID="${GALLERY_CAMP_ID:-e4c24564-04f0-42f0-8980-695fee23dcc3}"   # 布道师通用产品体验（2027-01-31 截止；闯关活动同仓 409 DUPLICATE）
+TRAINING_CAMP_ID="${GALLERY_CAMP_ID:-5f7ca3c0-3377-4b7c-91c8-8f52cb479404}"   # ICT大赛作品展示活动（OPEN，2027-01-31 截止；e4c24564 对同一 gitUrl 已 409 DUPLICATE）
 GIT_URL="${GALLERY_GIT_URL:-https://gitcode.com/gitcode_user_2/todo-app.git}"
 GIT_BRANCH="${GALLERY_GIT_BRANCH:-master}"
 STATIC_PORT="${GALLERY_STATIC_PORT:-8081}"
@@ -159,9 +159,9 @@ fuser -k "${STATIC_PORT}/tcp" 2>/dev/null
 
 # ---------- 6. 组装参数并发布 ----------
 PARAMS="/tmp/pub-$ACC.json"
-python3 - "$STS_FILE" "$PARAMS" "$WORK_NAME" "$DOMAIN" <<'PY' || exit 2
+python3 - "$STS_FILE" "$PARAMS" "$WORK_NAME" "$DOMAIN" "$TRAINING_CAMP_ID" <<'PY' || exit 2
 import json, sys, time
-sts_file, out, work_name, domain = sys.argv[1:5]
+sts_file, out, work_name, domain, camp_id = sys.argv[1:6]
 d = json.load(open(sts_file))
 c = d.get("Credentials") or d.get("credentials") or d
 p = {
@@ -169,7 +169,7 @@ p = {
   "accessKeyId": c.get("accessKeyId") or c.get("AccessKeyId"),
   "secretAccessKey": c.get("secretAccessKey") or c.get("SecretAccessKey"),
   "securityToken": c.get("securityToken") or c.get("SecurityToken"),
-  "trainingCampId": "47d6ba99-fca0-4797-947d-a8776f506df1",
+  "trainingCampId": camp_id,
   "workName": work_name,
   "introduction": "一个基于前端的待办清单工具，支持任务增删改查与日期格式化展示。",
   "coverImage": "/tmp/cover.png",

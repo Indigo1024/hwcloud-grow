@@ -46,6 +46,8 @@
        font-size:14px;text-decoration:none;font-weight:500}
   .btn:active{opacity:.85}
 
+  .whoami{width:100%;text-align:center;font-size:13.5px;color:#7a4b00;background:#fff4dc;border:1px solid #ffd98a;border-radius:10px;padding:9px 12px;margin-bottom:14px}
+  .whoami b{color:#c25400}
   /* ---- 账号切换 ---- */
   .acctabs{display:flex;gap:8px;margin-bottom:20px;width:100%;justify-content:center;flex-wrap:wrap}
   .acctab{flex:1;max-width:200px;min-width:130px;border:1.5px solid #e2e8f2;background:#f7f9fc;border-radius:12px;
@@ -61,6 +63,7 @@
     <!-- 账号切换：两个号各有独立守护实例与二维码文件，切过去就是扫那个号的码 -->
     <div class="acctabs" id="acctabs"></div>
 
+    <div class="whoami" id="whoami"></div>
     <div class="badge"><span class="dot" id="dot"></span><span id="badgeText">检查中…</span></div>
     <h1 id="title">华为云登录态</h1>
     <p class="sub" id="sub">正在读取状态…</p>
@@ -159,19 +162,33 @@ async function loadIndex(){
   if (paramAcc && ACC_IDS.indexOf(paramAcc) < 0) ACC_IDS = ACC_IDS.concat([paramAcc]);
   if (!current || ACC_IDS.indexOf(current) < 0) current = ACC_IDS[0];
   renderTabs();
+  renderBanner();
 }
+
+// 固定角色名：不能用华为云昵称当标题。串号时两个号昵称一样（都显示「…64」），
+// 用户根本分不清该扫哪个，2026-11-30 就因此把主号扫进了账号 2 的码。
+var FIXED_NAME = { main: '主号', acct2: '账号 2' };
+// 各号对应的华为云账号名提示：来自本机数据目录 account-hints.json（不进仓库），缺失就不显示
+var FIXED_REAL = {};
+fetch('account-hints.json?t=' + Date.now(), {cache:'no-store'}).then(function(r){return r.ok?r.json():{};}).then(function(j){ FIXED_REAL = j || {}; renderBanner(); }).catch(function(){});
+function roleName(id){
+  if (FIXED_NAME[id]) return FIXED_NAME[id];
+  var m = ACC_META[id] || {};
+  return m.label || ('账号 ' + id);
+}
+function esc(t){ return String(t).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 
 function renderTabs(){
   var box = document.getElementById('acctabs');
-  if (ACC_IDS.length <= 1) { box.style.display = 'none'; return; }
+  if (ACC_IDS.length <= 1 && !paramAcc) { box.style.display = 'none'; renderBanner(); return; }
   box.style.display = '';
   box.innerHTML = ACC_IDS.map(function(id){
     var m = ACC_META[id] || {};
-    var nm = m.nickname || m.label || id;
+    var real = m.nickname && m.nickname !== m.label ? m.nickname : '';
     var has = typeof m.beans === 'number';
     var sub = has ? (m.beans + ' 分') : '未登录';
-    return '<button class="acctab' + (id === current ? ' on' : '') + '" data-id="' + id + '">' +
-      '<div class="an">' + nm + '</div><div class="as">' + sub + '</div></button>';
+    return '<button class="acctab' + (id === current ? ' on' : '') + '" data-id="' + esc(id) + '">' +
+      '<div class="an">' + esc(roleName(id)) + '</div><div class="as">' + sub + '</div></button>';
   }).join('');
   Array.prototype.forEach.call(box.querySelectorAll('.acctab'), function(b){
     b.onclick = function(){
@@ -180,9 +197,17 @@ function renderTabs(){
       localStorage.setItem('hwcloud-acc', current);
       qrAt = 0;                  // 换账号后二维码要重新拉，不能沿用上一个号的缓存
       renderTabs();
+      renderBanner();
       poll();
     };
   });
+}
+
+function renderBanner(){
+  var el = document.getElementById('whoami');
+  if (!el) return;
+  var real = FIXED_REAL[current] ? '（' + esc(FIXED_REAL[current]) + '）' : '';
+  el.innerHTML = '正在为 <b>' + esc(roleName(current)) + '</b> 登录，请用该号自己的华为云账号' + real + '扫码。扫错会被拒绝，不会覆盖。';
 }
 
 function tickCountdown(){

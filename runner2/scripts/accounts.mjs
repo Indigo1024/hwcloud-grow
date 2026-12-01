@@ -34,6 +34,7 @@ export const ACCOUNTS = [
   {
     id: "acct2",
     label: "账号2",
+    expectedIamId: process.env.HWCLOUD_EXPECTED_IAM_ACCT2 || "",
     akEnv: "CODEARTS_CLI_AK_ACCT2",
     skEnv: "CODEARTS_CLI_SK_ACCT2",
     envFile: join(homedir(), ".codeartsdoer", ".env.aksk-acct2"),

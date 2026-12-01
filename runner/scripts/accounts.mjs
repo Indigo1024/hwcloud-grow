@@ -33,6 +33,8 @@ export const ACCOUNTS = [
   {
     id: "main",
     label: "主号",
+    // 华为云 IAM 账号 ID（domain）：扫码登录必须是这个号，防止串号覆盖。不是密钥，可公开。
+    expectedIamId: process.env.HWCLOUD_EXPECTED_IAM_MAIN || "",
     akEnv: "CODEARTS_CLI_AK",
     skEnv: "CODEARTS_CLI_SK",
     envFile: join(homedir(), ".codeartsdoer", ".env.aksk"),
@@ -43,6 +45,7 @@ export const ACCOUNTS = [
   {
     id: "acct2",
     label: "账号2",
+    expectedIamId: process.env.HWCLOUD_EXPECTED_IAM_ACCT2 || "",
     akEnv: "CODEARTS_CLI_AK_ACCT2",
     skEnv: "CODEARTS_CLI_SK_ACCT2",
     envFile: join(homedir(), ".codeartsdoer", ".env.aksk-acct2"),

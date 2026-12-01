@@ -25,6 +25,7 @@ import { existsSync, readFileSync, writeFileSync, chmodSync, mkdirSync, renameSy
 import { spawn } from "node:child_process";
 import { GROW_URL } from "./auth-path.mjs";
 import { ensureStorageDir, saveAuthState, resolveAuthFile, gotoWithRetry, dataDir } from "./auth-utils.mjs";
+import { checkIdentity } from "./identity-guard.mjs";
 import { resolveAccountId, suffixFor } from "./accounts.mjs";
 
 // 多账号：两个守护进程各写各的二维码与状态文件，互不覆盖。
@@ -282,6 +283,12 @@ async function checkSessionInner() {
       await page.waitForTimeout(3000);
       result = await probeGrowSession(page);
       if (result.ok === true) {
+        const idc = checkIdentity(ACCOUNT_ID, result.iamId);
+        if (!idc.ok) {
+          // 身份不对的会话绝不能续命/覆盖，否则「保活成功」会掩盖串号
+          log(`🚫 身份校验失败（${idc.reason}）：${idc.detail}`);
+          return { ok: false, reason: `identity-${idc.reason}`, identity: true };
+        }
         await saveAuthState(ctx, AUTH_FILE);
         chmodSync(AUTH_FILE, 0o600);
         return result;
@@ -523,6 +530,21 @@ async function runQrLoginInner() {
           // 状态页又回到「等待扫码」，用户看到的就是「扫了、确认了，却毫无反应」。
           // 现在改为就地兜住、写清状态，然后继续换新码让用户重试。
           try {
+            const { probeGrowSession: _probe } = await import('./grow-session.mjs');
+            const pre = await _probe(page).catch(() => ({ ok: null }));
+            if (pre.ok === true) {
+              const idc = checkIdentity(ACCOUNT_ID, pre.iamId, { pin: false });
+              if (!idc.ok) {
+                log(`🚫 扫码身份不符，已拒绝保存（${idc.reason}）：${idc.detail}`);
+                writeStatus({
+                  status: "error",
+                  ok: false,
+                  message: `扫的不是这个账号：${idc.detail}。请用「${ACCOUNT_ID}」对应的华为云账号重新扫码。`,
+                });
+                await page.waitForTimeout(3000);
+                continue;
+              }
+            }
             await saveAuthState(ctx, AUTH_FILE);
             chmodSync(AUTH_FILE, 0o600);
           } catch (e) {
@@ -543,6 +565,13 @@ async function runQrLoginInner() {
           const loginProbe = await probeGrowSession(page);
           const ok = loginProbe.ok === true;
           if (ok) {
+            const idc = checkIdentity(ACCOUNT_ID, loginProbe.iamId);
+            if (!idc.ok) {
+              log(`🚫 扫码身份不符（${idc.reason}）：${idc.detail}`);
+              writeStatus({ status: "error", ok: false, message: `扫的不是这个账号：${idc.detail}` });
+              await page.waitForTimeout(3000);
+              continue;
+            }
             await saveAuthState(ctx, AUTH_FILE);
             registerAccountInIndex(ACCOUNT_ID);
             writeStatus({
