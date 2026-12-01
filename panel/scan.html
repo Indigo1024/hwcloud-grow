@@ -233,6 +233,11 @@ function render(j){
 
   dot.className = 'dot ' + v.cls;
   badgeText.textContent = v.badge;
+  // 状态徽章已经说明了「有效/等待/出错」，正常和等待扫码时不再重复显示大标题；
+  // 只有出错（含扫错号被拒）才展示详细原因，避免页面信息堆叠。
+  var showText = (v.cls === 'bad' && !v.qr) || (j && j.status === 'error');
+  title.style.display = showText ? '' : 'none';
+  sub.style.display = (showText || (j && j.status === 'error')) ? '' : 'none';
   title.textContent = v.title;
   sub.textContent = j && j.message ? j.message : v.sub;
 
