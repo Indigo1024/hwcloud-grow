@@ -96,7 +96,7 @@ bash runner/scripts/refresh-points.sh
 | 周期 | 标识 | 任务 | 积分 | 说明 |
 |---|---|---|---:|---|
 | 每日 | `checkin` | 每日签到 | 10 | 自动 |
-| 每日 | `devspace` | 体验 AI DevSpace | 30 | 自动；遇 IAM 临时凭据授权弹窗不自动同意 |
+| 每日 | `devspace` | 体验 AI DevSpace | 30 | 自动；「临时凭据自动配置」弹窗经本人授权自动同意 |
 | 每日 | `harmony-view` | 浏览鸿蒙案例 | 10 | 自动 |
 | 每日 | `harmony-star` | Star 鸿蒙案例仓 | 30 | 自动，需 GitCode PAT |
 | 每周 | `agent-star` | Star Agent 实践中心仓 | 50 | 自动，需 GitCode PAT 且有未 Star 仓库 |
@@ -108,6 +108,7 @@ bash runner/scripts/refresh-points.sh
 
 ## 安全边界
 
-- 不要替用户点击 IAM 临时凭据授权、实名认证、付费/核时确认弹窗。
+- 不要替用户点击实名认证、付费/核时确认弹窗，以及「临时凭据自动配置」之外的任何授权同意框。
+  「临时凭据自动配置」是把本人临时 AK/SK 注入自己的 AI 开发者空间沙箱（不落第三方），已获本人授权，可自动同意；可用 `HWCLOUD_DEVSPACE_AUTO_AGREE_TEMP_CRED=0` 关闭。
 - `manual_only: true` 的任务（鸿蒙编译实践、Grape Star、ICT 报名）不要尝试自动绕过或上报。
 - 不要在命令输出或日志里回显 Cookie、AK/SK 或 GitCode PAT 原文。

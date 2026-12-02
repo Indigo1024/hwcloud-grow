@@ -24,7 +24,7 @@
 | 周期 | 任务 | 积分 | 处理方式 |
 |---|---|---:|---|
 | 每日 | 签到 | 10 | 自动（`grow-v2-run.mjs checkin`） |
-| 每日 | AI DevSpace | 30 | 自动（遇 IAM 临时凭据授权弹窗不自动点同意） |
+| 每日 | AI DevSpace | 30 | 自动（「临时凭据自动配置」弹窗经本人授权后自动同意，其他授权弹窗仍拦） |
 | 每日 | 鸿蒙案例浏览 | 10 | 自动（`harmony-daily.mjs --view-only`） |
 | 每日 | 鸿蒙案例仓 Star | 30 | 自动（需配置 GitCode PAT，按当天浏览案例仓 Star） |
 | 每周 | Agent 实践中心仓 Star | 50 | 自动（需配置 GitCode PAT，且组织内还有未 Star 仓库） |

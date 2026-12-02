@@ -227,24 +227,53 @@ async function main() {
     if (enter) await cdpClick(dp, enter.x, enter.y);
     else log('未发现进入按钮，不进行坐标盲点');
 
-    // 同意弹窗（容器创建的前提；经验里没写但实测必须有，精确 button）
+    // 「同意」弹窗（容器创建的前提）
+    //
+    // 2026-12-03 修：原逻辑拿整页 body 文本正则 /AK\/SK|临时访问凭据|IAM.*权限/ 判断，
+    // 只要页面上别处出现这些词就一律拒绝，用户被卡住只能手动点。
+    // 实测该弹窗标题是「临时凭据自动配置」：把当前登录用户的临时 AK/SK 注入自己的
+    // AI 开发者空间沙箱（只在沙箱内，不上传第三方）。
+    //
+    // 现在的规则：只看「含同意按钮的那个 dialog 容器」的文案，
+    // 且必须命中标题「临时凭据自动配置」才自动同意（涉及用户本人沙箱凭据，无害且必需）；
+    // 其余授权/协议/付费类弹窗仍然拒绝，交给本人处理。
+    const AUTO_AGREE = process.env.HWCLOUD_DEVSPACE_AUTO_AGREE_TEMP_CRED !== '0';
     const agree = await dp.evaluate(() => {
       for (const b of document.querySelectorAll("button")) {
-        if ((b.innerText || "").trim() === "同意") {
-          const r = b.getBoundingClientRect();
-          if (r.width > 0) return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+        if ((b.innerText || "").trim() !== "同意") continue;
+        const r = b.getBoundingClientRect();
+        if (r.width <= 0) continue;
+        // 向上找到 dialog 容器，只取它自己的文案，避免扫到整页
+        let box = b, dialogText = "";
+        for (let i = 0; i < 5 && box; i++) {
+          if (/dialog|modal/i.test(String(box.className || ""))) {
+            const t = (box.innerText || "").trim();
+            if (t.length > dialogText.length) dialogText = t;
+          }
+          box = box.parentElement;
         }
+        return {
+          x: Math.round(r.x + r.width / 2),
+          y: Math.round(r.y + r.height / 2),
+          dialogText: dialogText.slice(0, 400),
+        };
       }
       return null;
     }).catch(() => null);
+
     if (agree) {
-      const text = await dp.innerText('body');
-      if (/AK\/SK|临时访问凭据|IAM.*权限/.test(text)) {
-        log('检测到IAM凭据同步授权，未获本人确认，不自动同意');
+      const isTempCred = /临时凭据自动配置/.test(agree.dialogText);
+      if (isTempCred && AUTO_AGREE) {
+        log(`「同意」可见（临时凭据自动配置，已获本人授权自动同意），CDP 点 (${agree.x},${agree.y})`);
+        await cdpClick(dp, agree.x, agree.y);
+        await sleep(3000);
+      } else if (isTempCred) {
+        log('检测到「临时凭据自动配置」，但 HWCLOUD_DEVSPACE_AUTO_AGREE_TEMP_CRED=0，不自动同意');
+        return 2;
+      } else {
+        log(`检测到未授权的确认弹窗，不自动同意：${agree.dialogText.replace(/\s+/g, ' ').slice(0, 120)}`);
         return 2;
       }
-      log(`「同意」可见，CDP 点 (${agree.x},${agree.y})`);
-      await cdpClick(dp, agree.x, agree.y);
     } else {
       log("无「同意」弹窗");
     }
