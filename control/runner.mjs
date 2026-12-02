@@ -254,5 +254,6 @@ export function history(acc, limit = 30) {
     finishedAt: r.finishedAt || null,
     exitCode: r.exitCode,
     signal: r.signal || null,
+    trigger: r.trigger || null,
   }));
 }

@@ -194,15 +194,20 @@ async function main() {
     writeFileSync(HISTORY_FILE, hist.map((h) => JSON.stringify(h)).join("\n") + "\n", "utf8");
 
     // 每日增量序列：优先用明细合计；明细查不到的日期才退回余额差
+    //
+    // 注意 delta 可能为 null（11-20 历史迁移那条既无明细也无前一日余额）。
+    // 前端原来直接 `Math.max(x.delta, 0)` / `(x.delta / max)`，null 会渲染成
+    // 「高度 NaN」的空柱、鼠标悬停显示 "+null"。这里统一兜成 0。
     const daily = hist.map((h, i) => {
       const fromFlow = flowByDate.get(h.date);
       const prev = i > 0 ? hist[i - 1].beans : null;
-      const byBalance = prev !== null && h.beans !== null && prev !== null ? h.beans - prev : null;
+      const byBalance = prev !== null && prev != null && h.beans != null ? h.beans - prev : null;
       const delta = fromFlow !== undefined ? fromFlow : byBalance;
       return {
         date: h.date,
         beans: h.beans,
-        delta,
+        delta: delta === null || delta === undefined ? 0 : delta,
+        hasDelta: delta !== null && delta !== undefined,
         // 明细可覆盖的日期最准；余额差在「缺采样的下一天」会失真
         source: fromFlow !== undefined ? "flow" : byBalance !== null ? "balance" : "none",
       };

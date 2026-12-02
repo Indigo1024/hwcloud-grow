@@ -15,6 +15,10 @@ const period=process.argv[2]||'daily';
 const actions={checkin:null,devspace:['node','scripts/devspace-py-style.mjs'],'harmony-view':['node','harmony-daily.mjs','--view-only'],'harmony-star':['node','harmony-daily.mjs'],'agent-star':['node','scripts/agent-run.mjs','--headless','--task=T_AI_OFFICE_STAR'],'agent-issue':['node','scripts/agent-run.mjs','--headless','--task=T_AI_OFFICE_ISSUE'],gallery:['bash','scripts/gallery-daily.sh']};
 const tags={checkin:'daily_login',devspace:'ai_devspace_try','harmony-view':'hm_daily_case_view','harmony-star':'hm_star_case_repo','agent-star':'star_practice_repo','agent-issue':'issue_feedback_practice_repo',gallery:'publish_work_gallery'};
 const groups={daily:['checkin','devspace','harmony-view','harmony-star'],weekly:['agent-star','agent-issue'],monthly:['gallery']};
+// 每个任务对应的积分流水关键词与分值：官方任务状态常延迟几分钟才置 isFinish，
+// 只看 isFinish 会把「实际已入账」判成失败（历史上几乎每天都显示失败(2)）。
+// 所以状态未更新时，再用流水做一次终审。
+const bonusOf={checkin:{kw:'签到',pts:10},devspace:{kw:'DevSpace',pts:30},'harmony-view':{kw:'浏览',pts:10},'harmony-star':{kw:'Star一个鸿蒙',pts:30},'agent-star':{kw:'Star一个Agent',pts:50},'agent-issue':{kw:'Issue',pts:60},gallery:{kw:'展览馆',pts:200}};
 const keys=groups[period]||[period];
 const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
 let ctx, api;
@@ -26,6 +30,24 @@ async function freshApi() {
 }
 // 单个任务的所有异常都在这里兜住：一个任务崩了不能影响其余任务（2026-12-02 签到抛错
 // 导致 devspace/鸿蒙 Star 全部没跑，当天 0 分）。
+// 用积分流水做终审：官方 isFinish 有延迟，而流水才是真正到账凭证。
+// 周任务按本周窗口算，日任务/月任务按各自周期算。
+async function paidByFlow(key){
+  const spec=bonusOf[key]; if(!spec) return false;
+  const flows=await api.bonusFlow(100).catch(()=>null);
+  if(!flows) return false;
+  const now=new Date();
+  const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(now);
+  const wd=(now.getUTCDay()+6)%7;
+  const ws=new Date(now.getTime()-(wd*86400000)).toISOString().slice(0,10);
+  const month=day.slice(0,7);
+  const inWindow=(d)=>key==='agent-star'||key==='agent-issue'?d>=ws:(key==='gallery'?d.startsWith(month):d===day);
+  return flows.some(f=>{
+    const d=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date(f.time));
+    return inWindow(d)&&String(f.source||'').includes(spec.kw)&&Number(f.points)===spec.pts;
+  });
+}
+
 async function runKey(key){
   await freshApi();
   let state=null;
@@ -45,14 +67,23 @@ async function runKey(key){
     await freshApi();
     const after=await api.myMissions().catch(e=>({missions:[],error:String(e).slice(0,80)}));
     if(after.error){console.log(`${key}: 动作后查询异常 ${after.error}`);process.exitCode=2;return;}
-    if(!(after.missions||[]).find(x=>x.type===tags[key])?.isFinish){console.log(`${key}: 动作后官方未确认完成`);process.exitCode=2;return;}
+    if(!(after.missions||[]).find(x=>x.type===tags[key])?.isFinish){
+      const paid=await paidByFlow(key);
+      if(!paid){console.log(`${key}: 动作后官方未确认完成，流水也未见入账`);process.exitCode=2;return;}
+      console.log(`${key}: 官方状态尚未更新，但积分流水已入账，按完成处理`);
+      return;
+    }
   }
 
   await freshApi();
   const verified=await api.myMissions().catch(e=>({missions:[],error:String(e).slice(0,80)}));
   const completed=verified.missions?.find(x=>x.type===tags[key])?.isFinish;
-  if(!completed){console.log(`${key}: 动作已执行，但新版官方任务尚未确认完成，不报告到账`);process.exitCode=2;}
-  else console.log(`${key}: 新版官方任务已完成（积分入账以流水为准）`);
+  if(completed){console.log(`${key}: 新版官方任务已完成（积分入账以流水为准）`);return;}
+  // 官方状态有延迟：流水里已经能看到该任务的入账，就不该报失败
+  const paid=await paidByFlow(key);
+  if(paid){console.log(`${key}: 官方状态未更新，但今日积分流水已有该任务入账，按完成处理`);return;}
+  console.log(`${key}: 动作已执行，但官方任务与积分流水均未确认，不报告到账`);
+  process.exitCode=2;
 }
 
 try{

@@ -26,8 +26,22 @@ export class GrowApi {
     let raw=await p.evaluate(async ({url,method,body})=>{
       const c=new AbortController();const timer=setTimeout(()=>c.abort(),30000);
       try{const token=localStorage.getItem('token');const r=await fetch(url,{method,credentials:'include',signal:c.signal,headers:{accept:'application/json',...(token?{Authorization:`Bearer ${token}`} : {}),...(body!==undefined?{'content-type':'application/json'}:{})},body:body!==undefined?JSON.stringify(body):undefined});return {status:r.status,text:await r.text()};}
-      catch{return {status:0,text:''};}finally{clearTimeout(timer);}
+      // 把异常名带出来：status:0 里既有超时也有 ERR_NETWORK_CHANGED/ERR_FAILED，
+      // 全都糊成 "api-error:0" 时根本没法判断是网络问题还是会话问题（2026-12-02 踩到）。
+      catch(e){return {status:0,text:'',err:String(e?.name||'')+':'+String(e?.message||e).slice(0,100)};}finally{clearTimeout(timer);}
     },{url:GROW_API_ORIGIN+path,method,body});
+
+    // status 0 = 请求没发出去（断网/代理抖动/tun 切换）。这类失败重载页面再来一次，
+    // 仍失败则交给调用方按「网络问题」处理，不能当掉线也不该直接判任务失败。
+    for(let attempt=0; raw.status===0 && attempt<2; attempt++){
+      await p.waitForTimeout(4000);
+      try{await p.goto('https://grow.developer.huaweicloud.com/',{waitUntil:'domcontentloaded',timeout:60000});await p.waitForTimeout(3000);}catch{}
+      raw=await p.evaluate(async ({url,method,body})=>{
+        const c=new AbortController();const timer=setTimeout(()=>c.abort(),30000);
+        try{const token=localStorage.getItem('token');const r=await fetch(url,{method,credentials:'include',signal:c.signal,headers:{accept:'application/json',...(token?{Authorization:`Bearer ${token}`} : {}),...(body!==undefined?{'content-type':'application/json'}:{})},body:body!==undefined?JSON.stringify(body):undefined});return {status:r.status,text:await r.text()};}
+        catch(e){return {status:0,text:'',err:String(e?.name||'')+':'+String(e?.message||e).slice(0,100)};}finally{clearTimeout(timer);}
+      },{url:GROW_API_ORIGIN+path,method,body});
+    }
     let json;try{json=JSON.parse(raw.text);}catch{}
     if((raw.status===401||json?.code===10001)){
       try{await p.goto('https://grow.developer.huaweicloud.com/',{waitUntil:'domcontentloaded',timeout:60000});await p.waitForTimeout(4000);}catch{}
@@ -39,8 +53,9 @@ export class GrowApi {
       try{json=JSON.parse(raw.text);}catch{}
     }
     const ok=raw.status>=200&&raw.status<300&&json?.code===0;
-    // 资格/权限受限不等价于掉线，只有明确 401 才报告 not-login。
-    this.lastError=ok?null:(raw.status===401?'not-login':raw.status===403||[20020,20021,20023,20024].includes(json?.code)?'restricted':`api-error:${json?.code??raw.status}`);
+    // status 0 归到 network-flap：守护/快照据此「保留上次数据、不下结论」，
+    // 而不是把一次代理抖动当成账号掉线去拉扫码（2026-11-28 曾连环误判）。
+    this.lastError=ok?null:raw.status===0?`network-flap:${raw.err||'request-not-sent'}`:raw.status===401?'not-login':raw.status===403||[20020,20021,20023,20024].includes(json?.code)?'restricted':`api-error:${json?.code??raw.status}`;
     return {ok,status:raw.status,json,error:this.lastError};
     }catch(e){
       // 网络抖动 / goto 失败不算掉线：调用方（守护/快照）按「会话未知」处理。

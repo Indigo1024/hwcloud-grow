@@ -1155,9 +1155,11 @@ function renderHistory(hs, running) {
         ? `<span class="hst res">成功</span>`
         : `<span class="hst res bad">失败${codeTxt}</span>`;
     }
+    // 标出触发来源：cron 定时与面板手动混在一起时，光看时间分不清是漏跑还是没跑
+    const src = h.trigger === "cron" ? ' <span class="hst res" style="font-size:10px;opacity:.7">cron</span>' : "";
     return `<tr>
       <td class="hst">${esc(fmtWhenShort(h.startedAt))}</td>
-      <td>${esc(h.title)}</td>
+      <td>${esc(h.title)}${src}</td>
       <td class="hst">${esc(dur)}</td>
       <td>${res}</td>
     </tr>`;
