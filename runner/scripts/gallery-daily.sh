@@ -183,6 +183,13 @@ echo "$PUB_OUT" >> "$LOG_FILE"
 echo "$PUB_OUT" | tail -6
 
 if ! echo "$PUB_OUT" | grep -q "#status=201"; then
+  # 409 DUPLICATE：同活动下该 gitUrl 已发布过（上月那件还在），本月分也拿了。
+  # 这不是失败，只是本月不需要再发；之前误判成失败把每日退出码拖成 2（2026-12-02 主号）。
+  if echo "$PUB_OUT" | grep -q "GALLERY.WORK.DUPLICATE"; then
+    log "ℹ️ 本月作品已存在于该活动（409 DUPLICATE），无需重复发布"
+    log "========== 展览馆发布结束（已存在）=========="
+    exit 0
+  fi
   log "❌ 发布失败（未见 status=201）"
   log "========== 展览馆发布结束（失败）=========="
   exit 1
@@ -191,7 +198,7 @@ log "✅ 发布成功"
 
 # ---------- 7. 核验积分 ----------
 BONUS_OK=0
-for attempt in 1 2 3; do
+for attempt in 1 2 3 4 5 6; do
   sleep $([ "$attempt" = "1" ] && echo 15 || echo 45)
   if node "$RUNNER_DIR/scripts/gallery-bonus-check.mjs" --month >> "$LOG_FILE" 2>&1; then
     BONUS_OK=1; break
@@ -204,6 +211,7 @@ if [ "$BONUS_OK" = "1" ]; then
   log "========== 展览馆发布结束 =========="
   exit 0
 fi
+# 201 已提交成功：积分结算延迟不是失败，别把每日任务整体判失败（原 exit 0 此处注释与代码不符）
 log "⚠️ 作品已发布（201），积分未在核验窗口内结算，平台有延迟，稍后复查"
 log "========== 展览馆发布结束（待确认积分）=========="
 exit 0
