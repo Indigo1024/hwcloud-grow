@@ -62,7 +62,33 @@ const ORG = "harmony-practice-center";
 
 /** 动态发现该组织下的仓库；失败则返回内置名单 */
 async function discoverCandidates(token) {
-  const found = new Set();
+  // 权威来源：案例中心列表（每个案例都带 publicRepo），官方会持续上新案例，
+  // 这里是「任务认可的目标仓」全集。
+  // 为什么不能只靠搜索接口（2026-12-03 主号 Star 连续不到账的根因）：
+  //   /search/repositories 按相关性排序且结果被截断，实测 HarmonyOS-APP 只回 19 条，
+  //   Moonlight-Post / children-education / pixel-paint / smarthome / drink-record
+  //   这些仍在组织里的仓搜不到 → 脚本误判「全部已 Star」退出码 3，+30 白丢。
+  //   案例中心一次能拿到 73 个仓，是搜索接口的 2 倍。
+  const caseRepos = new Set();
+  for (let page = 1; page <= 10; page++) {
+    const r = await fetch(
+      `https://harmonybp.developer.huaweicloud.com/api/cases?page=${page}&page_size=50`,
+      { headers: { Accept: "application/json" } },
+    ).catch(() => null);
+    const j = r && r.ok ? await r.json().catch(() => null) : null;
+    const cases = j?.cases || [];
+    if (!cases.length) break;
+    for (const c of cases) {
+      for (const v of [c.publicRepo, c.caseDetail]) {
+        const m = String(v || "").match(/harmony-practice-center\/([^/]+?)(?:\.git)?(?:[/?#]|$)/);
+        if (m) caseRepos.add(m[1]);
+      }
+    }
+    if (j.total && caseRepos.size >= j.total) break;
+  }
+  if (caseRepos.size) log(`案例中心给出 ${caseRepos.size} 个案例仓`);
+
+  const found = new Set(caseRepos);
   for (const q of [ORG, "HarmonyOS-AtomSer", "HarmonyOS-APP", "HarmonyOS-APPTMPL"]) {
     for (let page = 1; page <= 3; page++) {
       const r = await api(
@@ -167,14 +193,16 @@ async function main() {
   }
   log(`其中 ${toTry.length} 个尚未 Star，开始尝试…`);
 
-  // 逐个尝试 Star
+  // 逐个尝试 Star。GitCode 侧返回 200 不代表任务计分：鸿蒙用 external_check
+  // 判「今天有没有新 Star 动作」，所以每 Star 一个就看官方怎么说。
   for (const full of toTry) {
     const r = await api(`/repos/${full}/star`, { method: "POST", token });
-    if (r.ok) {
-      log(`✅ 已 Star：${full}（今日新动作）`);
-      return 0;
+    if (!r.ok) {
+      log(`  ${full} → HTTP ${r.status}${r.json?.error_message ? " " + r.json.error_message.slice(0, 60) : ""}`);
+      continue;
     }
-    log(`  ${full} → HTTP ${r.status}${r.json?.error_message ? " " + r.json.error_message.slice(0, 60) : ""}`);
+    log(`✅ 已 Star：${full}（今日新动作）`);
+    return 0;
   }
 
   log("❌ 所有未 Star 的候选仓都没能成功");

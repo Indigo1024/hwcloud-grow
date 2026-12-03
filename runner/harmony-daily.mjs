@@ -246,6 +246,28 @@ async function main() {
       else log(`⚠️ Star 未完成（退出码 ${r.status}）`);
     }
 
+    // Star +30 的最终判据在鸿蒙侧：任务 evaluator=external_check，
+    // POST /api/growth/tasks/gitcode-star/submit 会回 check 结果
+    // （need_daily_star / star_details）。只调用 GitCode 接口、不触发这次校验，
+    // 官方就会一直停在 isFinish=false ——2026-12-03 主号连续两天 +30 拿不到就是这个原因。
+    if (!starDone && !process.argv.includes('--view-only')) {
+      const r = await page.evaluate(async () => {
+        const res = await fetch('/api/growth/tasks/gitcode-star/submit', {
+          method: 'POST', credentials: 'include',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ case_id: null, payload: { action: 'check' } }),
+        });
+        return { status: res.status, json: await res.json().catch(() => null) };
+      }).catch(() => null);
+      const pj = r?.json?.progress;
+      if (r?.json?.completed) {
+        log(`✅ 鸿蒙侧已确认 Star 完成（+${r.json.points ?? 30}）`);
+      } else if (pj) {
+        log(`鸿蒙 Star 校验：need_daily_star=${pj.need_daily_star} matched=${(pj.matched || []).length} star_details=${(pj.star_details || []).length}`);
+        if (pj.need_daily_star) log("  官方仍要求「今天」在 GitCode 上有新 Star 动作，本轮未计入");
+      }
+    }
+
 
     // 汇报 mission 状态
     log("查任务完成状态…");
