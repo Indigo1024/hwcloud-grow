@@ -21,6 +21,22 @@ flock -n 9 || { printf '该账号已有流程运行，跳过重复启动\n'; exi
 LOG_FILE="logs/daily-$(date +%Y%m%d).log"
 exec > >(tee -a "$LOG_FILE") 2>&1
 printf '\n[%s] 每日任务开始（%s，新成长中心）\n' "$(date '+%F %T')" "$HWCLOUD_ACCOUNT"
+
+# 运行历史记账：cron 直接调本脚本，不经过面板执行器（runner.mjs），
+# 不补这一笔「运行历史」就只显示面板手动触发的记录，用户看不出定时到底跑没跑。
+# 面板触发时 HWCLOUD_PANEL_RUN=1，记录与占锁已由执行器负责，这里不能再记一遍。
+RUN_REC_ID=""
+if [ "${HWCLOUD_PANEL_RUN:-}" != "1" ]; then
+  # HWCLOUD_ALIVE_PID 必须显式传：$(...) 会 fork 子 shell，record.mjs 自己取 ppid
+  # 拿到的是那个立刻退出的子 shell，锁里就是死 pid（见 record.mjs 注释）。
+  RUN_REC_ID=$(HWCLOUD_ALIVE_PID=$$ node ../control/record.mjs begin \
+    "$HWCLOUD_ACCOUNT" full-daily "完整每日流程" 2>/dev/null) || RUN_REC_ID=""
+fi
+record_end() {
+  [ -n "$RUN_REC_ID" ] && node ../control/record.mjs end "$HWCLOUD_ACCOUNT" "$RUN_REC_ID" "$1" >/dev/null 2>&1
+  return 0
+}
+
 node scripts/grow-v2-run.mjs daily
 rc=$?
 node scripts/points-snapshot.mjs || rc=2
@@ -31,4 +47,5 @@ if [ "$(date +%-d)" -le 3 ]; then
   bash scripts/gallery-daily.sh || rc=2
 fi
 printf '[%s] 每日任务结束，退出码=%s\n' "$(date '+%F %T')" "$rc"
+record_end "$rc"
 exit "$rc"

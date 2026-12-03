@@ -19,7 +19,18 @@ mkdir -p logs
 exec 9>"logs/grow-v2-${HWCLOUD_ACCOUNT}.lock"
 flock -n 9 || exit 0
 exec > >(tee -a "logs/weekly-$(date +%Y%m%d).log") 2>&1
+printf '\n[%s] 每周任务开始（%s）\n' "$(date '+%F %T')" "$HWCLOUD_ACCOUNT"
+
+# 同 daily-run.sh：cron 触发时补记账，面板触发（HWCLOUD_PANEL_RUN=1）已由执行器记账
+RUN_REC_ID=""
+if [ "${HWCLOUD_PANEL_RUN:-}" != "1" ]; then
+  RUN_REC_ID=$(HWCLOUD_ALIVE_PID=$$ node ../control/record.mjs begin \
+    "$HWCLOUD_ACCOUNT" full-weekly "完整每周流程" 2>/dev/null) || RUN_REC_ID=""
+fi
+
 node scripts/grow-v2-run.mjs weekly
 rc=$?
 node scripts/points-snapshot.mjs || rc=2
+printf '[%s] 每周任务结束，退出码=%s\n' "$(date '+%F %T')" "$rc"
+[ -n "$RUN_REC_ID" ] && node ../control/record.mjs end "$HWCLOUD_ACCOUNT" "$RUN_REC_ID" "$rc" >/dev/null 2>&1
 exit "$rc"
