@@ -104,6 +104,19 @@ if (cmd === "begin") {
     const rec = JSON.parse(readFileSync(f, "utf8"));
     Object.assign(rec, patch);
     writeFileSync(f, JSON.stringify(rec, null, 2), "utf8");
+    // latest-<acc>.json 是面板「上次结果」的展示来源，早先只有 panel 执行器
+    // （runner.mjs / exec-wrapper.mjs）会写它。cron 记账只写 per-run 文件时，
+    // 面板「上次结果」就一直停留在上一次面板手动触发的记录上 —— 2026-12-03
+    // 实际现象：11:10 那轮 cron 明明 exit=0，面板仍显示前一天面板触发的 exit=2。
+    // 这里只在「本轮确实比 latest 更新」时才覆盖，避免旧记录回写把新的冲掉。
+    const latestFile = join(RUNS_DIR, `latest-${acc}.json`);
+    let newer = true;
+    try {
+      const cur = JSON.parse(readFileSync(latestFile, "utf8"));
+      const curAt = String(cur.startedAt || "");
+      if (curAt && String(rec.startedAt || "") < curAt) newer = false;
+    } catch {}
+    if (newer) writeFileSync(latestFile, JSON.stringify(rec, null, 2), "utf8");
   } catch {}
   // 锁只在还是自己这轮时才删，避免误删后来者写的锁
   try {
