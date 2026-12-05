@@ -108,11 +108,11 @@
       "points": 200,
       "recurrence": "monthly",
       "task_tag": "publish_work_gallery",
-      "auto_run": false,
+      "auto_run": true,
       "max_completions": 1,
       "risk_level": "medium",
       "entry_url": "https://grow.developer.huaweicloud.com/",
-      "manual_only": true
+      "manual_only": false
     },
     {
       "task_id": "T_GRAPE_STAR",

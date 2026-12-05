@@ -13,6 +13,7 @@ import { GrowApi, shanghaiDate, isTodayShanghai } from "./scripts/grow-api.mjs";
 import { resolveAccountId } from "./scripts/accounts.mjs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -135,36 +136,33 @@ async function main() {
     }
 
     const page = await ctx.newPage();
-    // 鸿蒙站经常判定未登录（看不到任务卡）。先去 developer 激活 SSO，
-    // 再把 .huaweicloud.com 的会话 cookie 显式写到 harmonybp 域。
+    // 鸿蒙站经常判定未登录。先去 developer 激活 SSO，
+    // 再打开 /cases 落地 harmonybp 域（不提前打开 #practice-tasks）。
+    // 2026-12-05 实测：#practice-tasks 一加载就会自动发 POST /api/growth/tasks/gitcode-star/submit，
+    // 在尚未 Star 前提前触发会写服务端负缓存并消耗限流配额（后续轮询撞 HTTP 429）；
+    // 而 /cases 既能完成同源落点、又能直接浏览案例，且零 /api/growth/ 请求。
     log("预热 SSO（developer.huaweicloud.com）…");
     await page.goto("https://developer.huaweicloud.com/", { waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {});
     await sleep(5000);
-    // 保留浏览器收到的原始Cookie域与路径，不将不同子站的会话扩成根域覆盖。
-    // 登录票据由官方SSO跳转处理。
-    log("打开:", TASKS_URL);
+    const entryUrl = CHECK_ONLY ? TASKS_URL : CASES_URL;
+    log("打开:", entryUrl);
     let ok = false;
     for (let i = 1; i <= 5; i++) {
-      try { await page.goto(TASKS_URL, { waitUntil: "domcontentloaded", timeout: 90000 }); ok = true; break; }
+      try { await page.goto(entryUrl, { waitUntil: "domcontentloaded", timeout: 90000 }); ok = true; break; }
       catch (e) { if (i === 5) throw e; log(`导航抖动第${i}次`); await sleep(5000 * i); }
     }
     if (!ok) return 2;
-    log("等任务区渲染…");
-    // 页面是 SPA，任务卡由接口数据渲染，固定 sleep 不够稳（2026-11-10 出现过
-    // 「按钮: []」——页面上一个 hmp-action 都没有，后面全落空）。
-    // 改为轮询等待任务按钮出现，最多 40 秒；等到就继续，超时也不硬失败。
-    let waited = 0;
-    for (; waited < 40; waited += 2) {
-      const n = await page.evaluate(() => document.querySelectorAll(".hmp-action").length).catch(() => 0);
-      if (n > 0) break;
-      await sleep(2000);
-    }
-    log(`任务区就绪（${waited}s，按钮 ${await page.evaluate(() => document.querySelectorAll(".hmp-action").length).catch(() => 0)} 个）`);
-    await sleep(2000);
+    await sleep(4000);
     if (page.url().includes("auth.huaweicloud.com")) { log("❌ 登录态失效"); return 3; }
-    // 滚到实践任务卡（页面很长，不滚按钮不在视口）
-    await page.evaluate(() => window.scrollTo(0, 600)).catch(() => {});
-    await sleep(2500);
+    if (CHECK_ONLY) {
+      let waited = 0;
+      for (; waited < 40; waited += 2) {
+        const n = await page.evaluate(() => document.querySelectorAll(".hmp-action").length).catch(() => 0);
+        if (n > 0) break;
+        await sleep(2000);
+      }
+      log(`任务区就绪（${waited}s，按钮 ${await page.evaluate(() => document.querySelectorAll(".hmp-action").length).catch(() => 0)} 个）`);
+    }
 
     // ----- 任务1: 浏览案例 +10 -----
     //
@@ -230,28 +228,31 @@ async function main() {
     //   而 Star 本质就是一次 `POST /repos/{org}/{repo}/star`，用访问令牌即可，
     //   稳定、无需浏览器、也不会和别的任务抢浏览器。
     //   （浏览器方式保留在 harmony-star-browser.mjs.bak，需要时参考。）
-    log("Star 任务改用 GitCode API…");
-    if (!starDone && !process.argv.includes('--view-only')) {
-      // 把当前案例 URL 传给 star-api：+30 优先 Star 当天案例对应的仓。
-      const envCase = page.url().includes('/cases/') ? page.url() : "";
-      const { spawnSync } = await import("node:child_process");
-      const script = join(__dirname, "scripts", "harmony-star-api.mjs");
-      const r = spawnSync(process.execPath, [script, ACCOUNT_ID], {
-        encoding: "utf8", timeout: 120000,
-        env: { ...process.env, HARMONY_CASE_URL: envCase },
-      });
-      const out = ((r.stdout || "") + (r.stderr || "")).trim();
-      out.split("\n").forEach((l) => l && log("  " + l));
-      if (r.status === 0) log("✅ Star 动作已完成（积分以明细为准）");
-      else log(`⚠️ Star 未完成（退出码 ${r.status}）`);
+    const viewOnly = process.argv.includes('--view-only');
+    let starConfirmed = starDone;
+    const starStateFile = join(__dirname, "data", `harmony-star-today-${ACCOUNT_ID}.json`);
+    function readTodayStarRecord() {
+      try {
+        if (!existsSync(starStateFile)) return null;
+        const j = JSON.parse(readFileSync(starStateFile, "utf8"));
+        return j?.date === today ? j : null;
+      } catch { return null; }
+    }
+    function writeTodayStarRecord(repo) {
+      try {
+        mkdirSync(join(__dirname, "data"), { recursive: true });
+        writeFileSync(starStateFile, JSON.stringify({ date: today, repo, starredAt: Date.now() }, null, 2), "utf8");
+      } catch {}
     }
 
-    // Star +30 的最终判据在鸿蒙侧：任务 evaluator=external_check，
-    // POST /api/growth/tasks/gitcode-star/submit 会回 check 结果
-    // （need_daily_star / star_details）。只调用 GitCode 接口、不触发这次校验，
-    // 官方就会一直停在 isFinish=false ——2026-12-03 主号连续两天 +30 拿不到就是这个原因。
-    if (!starDone && !process.argv.includes('--view-only')) {
-      const r = await page.evaluate(async () => {
+    // 同源调用鸿蒙侧 Star 校验接口（evaluator=external_check）。
+    // 必须走这个接口官方才会去查 GitCode 并结算 +30。
+    async function submitStarCheck() {
+      if (!page.url().startsWith('https://harmonybp.developer.huaweicloud.com/')) {
+        await page.goto(CASES_URL, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+        await sleep(2000);
+      }
+      return await page.evaluate(async () => {
         const res = await fetch('/api/growth/tasks/gitcode-star/submit', {
           method: 'POST', credentials: 'include',
           headers: { 'content-type': 'application/json', accept: 'application/json' },
@@ -259,42 +260,110 @@ async function main() {
         });
         return { status: res.status, json: await res.json().catch(() => null) };
       }).catch(() => null);
-      const pj = r?.json?.progress;
-      if (r?.json?.completed) {
-        log(`✅ 鸿蒙侧已确认 Star 完成（+${r.json.points ?? 30}）`);
-      } else if (pj) {
-        log(`鸿蒙 Star 校验：need_daily_star=${pj.need_daily_star} matched=${(pj.matched || []).length} star_details=${(pj.star_details || []).length}`);
-        if (pj.need_daily_star) log("  官方仍要求「今天」在 GitCode 上有新 Star 动作，本轮未计入");
+    }
+
+    // 温和退避轮询鸿蒙侧校验：GitCode Star 完成后索引同步到鸿蒙侧实测可达 2~3 分钟，
+    // 且短间隔高频查询会触发 HTTP 429 限流（2026-12-05 acct2 实测确认）。
+    async function pollStarCheck(waitsSec, label) {
+      let lastCheck = null;
+      let extra429 = 0;
+      for (let i = 0; i < waitsSec.length; i++) {
+        await sleep(waitsSec[i] * 1000);
+        const chk = await submitStarCheck();
+        lastCheck = chk;
+        if (chk?.json?.completed || chk?.json?.already_awarded_today) {
+          const details = chk.json?.progress?.star_details || [];
+          log(`✅ 鸿蒙侧${label}第 ${i + 1} 次校验确认 Star 完成（${details[0]?.repo || 'ok'}）`);
+          return { ok: true, lastCheck: chk };
+        }
+        const pj = chk?.json?.progress;
+        log(`  ${label}第 ${i + 1}/${waitsSec.length} 次鸿蒙 Star 校验未命中：status=${chk?.status ?? 'err'} need_daily_star=${pj?.need_daily_star} star_details=${(pj?.star_details || []).length}`);
+        if ((chk?.status === 429 || !chk?.status) && extra429 < 2) {
+          extra429++;
+          log(`  遇限流/网络波动，额外退避 25s…`);
+          await sleep(25000);
+        }
+      }
+      return { ok: false, lastCheck };
+    }
+
+    if (!starDone && !viewOnly) {
+      log("Star 任务改用 GitCode API…");
+      // 若今天 10 分钟内已经成功 Star 过一个新仓，先不再白耗第二个仓库，直接复查鸿蒙校验即可
+      const prevStar = readTodayStarRecord();
+      const recentStar = prevStar && (Date.now() - Number(prevStar.starredAt || 0) < 10 * 60 * 1000);
+      if (recentStar) {
+        log(`今日已 Star 过新仓（${prevStar.repo}），先复查鸿蒙侧同步结果，不重复消耗仓库…`);
+        const res = await pollStarCheck([2, 20, 30, 40], "复查");
+        if (res.ok) starConfirmed = true;
+      }
+
+      if (!starConfirmed) {
+        // 把当前案例 URL 传给 star-api：若今日案例仓未 Star 则优先 Star 它，否则从案例中心挑未 Star 仓。
+        const envCase = page.url().includes('/cases/') ? page.url() : "";
+        const { spawnSync } = await import("node:child_process");
+        const script = join(__dirname, "scripts", "harmony-star-api.mjs");
+        const r = spawnSync(process.execPath, [script, ACCOUNT_ID], {
+          encoding: "utf8", timeout: 120000,
+          env: { ...process.env, HARMONY_CASE_URL: envCase },
+        });
+        const out = ((r.stdout || "") + (r.stderr || "")).trim();
+        out.split("\n").forEach((l) => l && log("  " + l));
+        const mRepo = out.match(/已 Star(?:今日案例仓)?：([^\s（(]+)/);
+        if (r.status === 0) {
+          if (mRepo) writeTodayStarRecord(mRepo[1]);
+          log("✅ Star 动作已完成，开始退避轮询鸿蒙侧校验（最长约 4 分钟）…");
+        } else {
+          log(`⚠️ Star 未完成（退出码 ${r.status}）`);
+        }
+
+        const waits = r.status === 0 ? [10, 20, 30, 35, 45, 50, 50] : [2];
+        const res = await pollStarCheck(waits, "");
+        if (res.ok) {
+          starConfirmed = true;
+        } else {
+          const pj = res.lastCheck?.json?.progress;
+          log(`⚠️ 鸿蒙 Star 校验轮询结束仍未确认（matched=${(pj?.matched || []).length}, star_details=${(pj?.star_details || []).length}）`);
+        }
       }
     }
 
-
     // 汇报 mission 状态
     log("查任务完成状态…");
-    // 查今日积分明细，看鸿蒙相关是否到账 —— 这是唯一可信的判据
-    const flows = (await api.bonusFlow(20).catch(() => [])) || [];
-    const todayHits = flows.filter(f => isTodayShanghai(f.time) && /鸿蒙|harmony|浏览|Star/i.test(f.source || ""));
+    // 查今日积分明细，看鸿蒙相关是否到账 —— 这是唯一可信的判据。
+    // 刚确认完成时，积分流水可能晚 2~5 秒落地，短等复查一次。
+    let todayHits = [];
+    for (let i = 0; i < (starConfirmed && !viewOnly ? 3 : 1); i++) {
+      if (i > 0) await sleep(4000);
+      const flows = (await api.bonusFlow(20).catch(() => [])) || [];
+      todayHits = flows.filter(f => isTodayShanghai(f.time) && /鸿蒙|harmony|浏览|Star/i.test(f.source || ""));
+      const hasStar = todayHits.some((f) => /Star|star/.test(f.source || ""));
+      if (hasStar || viewOnly) break;
+    }
     if (todayHits.length) todayHits.forEach(f => log(`✅ ${f.time} +${f.points} ${f.source}`));
 
-    // 结论要如实：以「积分是否到账」为准，而不是「我们跑过没有」。
-    // 2026-11-13 修：此前无论点击成功与否都打印"动作已执行"并 return 0，
-    // 导致面板显示成功、实际没计分（主号连续多日如此）。
+    // 结论要如实：以「当前模式的目标任务是否确认/到账」为准。
+    // 不能在跑 Star 模式时因为今天浏览已到账就 return 0 掩盖 Star 失败。
     const browseGot = todayHits.some((f) => /浏览/.test(f.source || ""));
     const starGot = todayHits.some((f) => /Star|star/.test(f.source || ""));
-    if (browseGot || starGot) {
-      log(`✅ 已到账：${[browseGot && "浏览", starGot && "Star"].filter(Boolean).join("、")}`);
+    if (viewOnly) {
+      if (browseGot || browseDone) {
+        log("✅ 已到账：浏览");
+        return 0;
+      }
+      if (!browseVisited) {
+        log("❌ 鸿蒙浏览未执行（未能打开案例详情页），且今日无到账记录");
+        return 2;
+      }
+      log("⚠️ 已执行浏览动作，但今日积分尚未到账（平台有延迟，稍后再看）");
       return 0;
     }
-    if (!browseVisited && !browseDone) {
-      log("❌ 鸿蒙浏览未执行（未能打开案例详情页），且今日无到账记录");
-      return 2;
-    }
-    if (browseVisited) {
-      log("⚠️ 已执行浏览动作，但今日积分尚未到账（平台有延迟，次日再看）");
+    if (starGot || starConfirmed) {
+      log(`✅ 已确认：${[browseGot && "浏览", (starGot || starConfirmed) && "Star"].filter(Boolean).join("、")}`);
       return 0;
     }
-    log("⚠️ 本次未产生新的浏览动作（可能今日已完成或页面结构变化）");
-    return 0;
+    log("❌ 鸿蒙 Star 未确认完成，且今日流水未见 Star +30 入账");
+    return 2;
   } finally {
     await api.close().catch(() => {});
     await browser.close().catch(() => {});

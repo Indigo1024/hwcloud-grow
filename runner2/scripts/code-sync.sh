@@ -65,10 +65,13 @@ is_expected() {
   return 1
 }
 
-# 收集两套 scripts 下的全部文件（相对路径）
+# 收集两套 scripts 下以及根目录关键业务脚本（相对路径）
 collect() {
   cd "$1" || return
-  find scripts -type f \( -name '*.mjs' -o -name '*.sh' -o -name '*.json' \) 2>/dev/null | sort
+  {
+    find scripts -type f \( -name '*.mjs' -o -name '*.sh' -o -name '*.json' \) 2>/dev/null
+    [ -f "harmony-daily.mjs" ] && echo "harmony-daily.mjs"
+  } | sort
 }
 
 mapfile -t FILES < <( { collect "$A"; collect "$B"; } | sort -u )
@@ -82,10 +85,12 @@ for rel in "${FILES[@]}"; do
   fa="$A/$rel"
   fb="$B/$rel"
   if [ -f "$fa" ] && [ ! -f "$fb" ]; then
-    only_a+=("$rel"); drift=$((drift+1)); continue
+    is_expected "$rel" || { only_a+=("$rel"); drift=$((drift+1)); }
+    continue
   fi
   if [ ! -f "$fa" ] && [ -f "$fb" ]; then
-    only_b+=("$rel"); drift=$((drift+1)); continue
+    is_expected "$rel" || { only_b+=("$rel"); drift=$((drift+1)); }
+    continue
   fi
   if ! cmp -s "$fa" "$fb"; then
     is_expected "$rel" || { unexpected+=("$rel"); drift=$((drift+1)); }

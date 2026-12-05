@@ -98,7 +98,7 @@ bash runner/scripts/refresh-points.sh
 | 每日 | `checkin` | 每日签到 | 10 | 自动 |
 | 每日 | `devspace` | 体验 AI DevSpace | 30 | 自动；「临时凭据自动配置」弹窗经本人授权自动同意 |
 | 每日 | `harmony-view` | 浏览鸿蒙案例 | 10 | 自动 |
-| 每日 | `harmony-star` | Star 鸿蒙案例仓 | 30 | 自动，需 GitCode PAT |
+| 每日 | `harmony-star` | Star 鸿蒙案例仓 | 30 | 自动，需 GitCode PAT；从案例中心挑未 Star 仓并退避轮询官方校验 |
 | 每周 | `agent-star` | Star Agent 实践中心仓 | 50 | 自动，需 GitCode PAT 且有未 Star 仓库 |
 | 每周 | `agent-issue` | 给 Agent 实践中心仓提 Issue | 60 | 自动，需 GitCode PAT |
 | 每月 | `gallery` | 展览馆发布作品 | 200 | 自动（每月 1~3 日窗口），需配置作品仓和 AK/SK |

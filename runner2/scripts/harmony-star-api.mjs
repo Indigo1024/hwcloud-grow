@@ -145,23 +145,31 @@ async function main() {
   log(`账号 ${acc} → GitCode ${login}`);
 
   // 已 star 的仓库集合（反向查询，避免对每个仓都问一遍 stargazers）
-  // 注意：GitCode 星标分页最多回前 300 个左右，组织仓库多时不要只依赖它判断「全已 Star」。
+  // 统一按小写比对：GitCode 接口与案例中心 URL 大小写偶有差异。
   const starred = new Set();
+  const starredLower = new Set();
   for (let page = 1; page <= 10; page++) {
     const r = await api(`/user/starred?per_page=100&page=${page}`, { token });
     if (!r.ok || !Array.isArray(r.json) || r.json.length === 0) break;
-    for (const x of r.json) if (x.full_name) starred.add(x.full_name);
+    for (const x of r.json) {
+      if (x.full_name) {
+        starred.add(x.full_name);
+        starredLower.add(x.full_name.toLowerCase());
+      }
+    }
     if (r.json.length < 100) break;
   }
 
   // 该组织下已 star 的
-  const already = [...starred].filter((f) => f.startsWith("harmony-practice-center/"));
-  log(`已 Star 该组织仓库 ${already.length} 个：${already.join(", ") || "（无）"}`);
+  const already = [...starred].filter((f) => f.toLowerCase().startsWith(`${ORG}/`));
+  log(`已 Star 该组织仓库 ${already.length} 个（共查到用户已 Star ${starred.size} 个）`);
 
-  // Star +30 的判据是「今天对一个**当天案例**对应的仓产生新动作」。
-  // 今天案例详情页会给出 repoUrl（如 harmony-practice-center/word-check-in），
-  // 优先 Star 该仓（即使曾经 Star 过，重复 POST 也算当日动作，官方 accepted=true）。
-  // 只挑任意未 Star 的仓是不够的：案例换了、老仓没有新动作，isFinish 仍 false。
+  // Star +30 的真实判据（2026-12-03/05 实测验证）：
+  //   任务 evaluator=external_check，match="any"，need_daily_star=true。
+  //   官方要求「今天对 harmony-practice-center 下一个**尚未 Star** 的仓产生新 Star 动作」。
+  //   GitCode 对已 Star 仓库重复 POST /star 是幂等的（仍返回 HTTP 200），但不会刷新 starred_at，
+  //   官方据此会判 need_daily_star=true、不计分。
+  //   因此：若今日浏览的案例仓尚未 Star，优先 Star 它；若已 Star 过则直接跳过，从案例中心未 Star 列表里挑。
   let caseRepo = null;
   {
     const caseUrl = process.env.HARMONY_CASE_URL || "";
@@ -175,17 +183,28 @@ async function main() {
     }
   }
   if (caseRepo) {
-    log(`今日案例对应仓：${ORG}/${caseRepo}`);
-    const r = await api(`/repos/${ORG}/${caseRepo}/star`, { method: "POST", token });
-    if (r.ok) { log(`✅ 已 Star 今日案例仓：${ORG}/${caseRepo}`); return 0; }
-    log(`  今日案例仓 Star → HTTP ${r.status}，回退到未 Star 列表`);
+    const fullCase = `${ORG}/${caseRepo}`;
+    if (starredLower.has(fullCase.toLowerCase())) {
+      log(`今日案例对应仓 ${fullCase} 已 Star 过（重复 Star 幂等不计今日新动作），改从候选仓挑选未 Star 仓库`);
+    } else {
+      log(`今日案例对应仓尚未 Star：${fullCase}`);
+      const r = await api(`/repos/${fullCase}/star`, { method: "POST", token });
+      if (r.ok) { log(`✅ 已 Star 今日案例仓：${fullCase}（今日新动作）`); return 0; }
+      log(`  今日案例仓 Star → HTTP ${r.status}，回退到未 Star 列表`);
+    }
   }
 
-  // 找候选列表里还没 star 的（每天需要一个新动作）
+  // 找候选列表里还没 star 的（每天需要一个新动作，按小写去重）
   const candidates = await discoverCandidates(token);
-  const toTry = candidates
-    .map((name) => `${ORG}/${name}`)
-    .filter((full) => !starred.has(full));
+  const seenLower = new Set();
+  const toTry = [];
+  for (const name of candidates) {
+    const full = `${ORG}/${name}`;
+    const key = full.toLowerCase();
+    if (seenLower.has(key) || starredLower.has(key)) continue;
+    seenLower.add(key);
+    toTry.push(full);
+  }
 
   if (toTry.length === 0) {
     log(`❌ 发现到的 ${candidates.length} 个仓库全部已 Star，暂时没有新动作可做`);

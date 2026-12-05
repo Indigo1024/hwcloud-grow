@@ -100,7 +100,7 @@ export const TASKS = [
     // harmony-daily.mjs 一个脚本同时做「浏览案例 +10」与「Star 仓库 +30」，
     // 两步各自判重，所以这里复用同一入口，只是单独触发时也把浏览一起做掉。
     script: ["node", "scripts/grow-v2-run.mjs", "harmony-star"],
-    timeoutMs: 420000,
+    timeoutMs: 600000,
     period: "daily",
     points: 30,
   },

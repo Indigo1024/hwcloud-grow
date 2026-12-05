@@ -322,11 +322,11 @@ async function checkSessionInner() {
  *   - 不等待、不阻塞保活循环：后台执行，日志进 runner 自己的 logs 目录。
  */
 let lastDailyRunAt = 0;
-function triggerDailyRun() {
-  if (process.env.HWCLOUD_AUTO_TASKS === '0') return;
+function triggerDailyRun({ force = false } = {}) {
+  if (process.env.HWCLOUD_AUTO_TASKS === '0') return false;
   const now = Date.now();
-  // 至少间隔 5 小时才自动触发一次，避免每次保活都空跑一轮
-  if (now - lastDailyRunAt < 5 * 3600 * 1000) return;
+  // 保活周期内至少间隔 5 小时触发一次；扫码刚重新登录（force=true）时允许立刻补跑当日漏掉的任务
+  if (!force && now - lastDailyRunAt < 5 * 3600 * 1000) return false;
   lastDailyRunAt = now;
   const dir = process.cwd();
   const logFile = `${dir}/logs/auto-daily-${ACCOUNT_ID}-${new Date().toISOString().slice(0, 10)}.log`;
@@ -335,12 +335,14 @@ function triggerDailyRun() {
       cwd: dir,
       detached: true,
       stdio: ["ignore", "ignore", "ignore"],
-      env: { ...process.env },
+      env: { ...process.env, HWCLOUD_ACCOUNT: ACCOUNT_ID },
     });
     child.unref();
-    log(`🚀 已后台触发每日任务（daily-run.sh，日志: ${logFile}）`);
+    log(`🚀 已后台触发每日任务（daily-run.sh，账号 ${ACCOUNT_ID}，日志: ${logFile}）`);
+    return true;
   } catch (e) {
     log(`⚠️ 触发每日任务失败: ${String(e).slice(0, 80)}`);
+    return false;
   }
 }
 
@@ -395,7 +397,11 @@ async function runQrLogin() {
     } finally {
       releaseBrowserLock();
     }
-    if (r === true) triggerPointsRefresh();
+    // 扫码成功后：优先直接触发当日任务（daily-run.sh 幂等且末尾自带 points-snapshot 刷看板），
+    // 避免和 refresh-points.sh 抢锁；仅当关闭自动任务时回落到只刷看板。
+    if (r === true) {
+      if (!triggerDailyRun({ force: true })) triggerPointsRefresh();
+    }
     return r;
   }
 }

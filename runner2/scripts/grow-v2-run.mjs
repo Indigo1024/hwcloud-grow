@@ -64,13 +64,28 @@ async function runKey(key){
     const [bin,...args]=actions[key];
     const code=await runAction(bin,args);
     if(code!==0){console.log(`${key}: 执行失败，保留失败结果并继续其他独立任务`);process.exitCode=2;return;}
-    await freshApi();
-    const after=await api.myMissions().catch(e=>({missions:[],error:String(e).slice(0,80)}));
-    if(after.error){console.log(`${key}: 动作后查询异常 ${after.error}`);process.exitCode=2;return;}
-    if(!(after.missions||[]).find(x=>x.type===tags[key])?.isFinish){
-      const paid=await paidByFlow(key);
-      if(!paid){console.log(`${key}: 动作后官方未确认完成，流水也未见入账`);process.exitCode=2;return;}
-      console.log(`${key}: 官方状态尚未更新，但积分流水已入账，按完成处理`);
+    // 动作成功后留少量结算窗口（最多复查 3 轮，每轮间隔 6 秒），避免刚完成还没写进流水/isFinish 被误判失败
+    let settled = false;
+    let lastErr = null;
+    for (let tries = 0; tries < 3; tries++) {
+      if (tries > 0) await new Promise(r => setTimeout(r, 6000));
+      await freshApi();
+      const after = await api.myMissions().catch(e => ({ missions: [], error: String(e).slice(0, 80) }));
+      if (after.error) { lastErr = after.error; continue; }
+      lastErr = null;
+      if ((after.missions || []).find(x => x.type === tags[key])?.isFinish) {
+        settled = true;
+        break;
+      }
+      if (await paidByFlow(key)) {
+        console.log(`${key}: 官方状态尚未更新，但积分流水已入账，按完成处理`);
+        return;
+      }
+    }
+    if (!settled) {
+      if (lastErr) console.log(`${key}: 动作后查询异常 ${lastErr}`);
+      else console.log(`${key}: 动作后官方未确认完成，流水也未见入账`);
+      process.exitCode = 2;
       return;
     }
   }

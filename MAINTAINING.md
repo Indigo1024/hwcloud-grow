@@ -34,9 +34,9 @@ node control/doctor.mjs
 
 几个近期踩过的具体坑：
 
-- **鸿蒙每日 Star (+30)**：成长中心判据是 Star「当天浏览的那个案例对应仓库」，不是随便 Star 组织里的任意仓库。如果以后又出现浏览成功但 Star 不计分，先查案例页和 `harmony-daily.mjs` 取仓库的逻辑有没有对齐。
-- **展览馆作品 (+200)**：`gallery-daily.sh` 只在每月 1~3 日由 `daily-run.sh` 触发（脚本内还会查本月是否已领）。投稿活动 ID 到期或换活动时，需要更新 `gallery-daily.sh` 里的 `TRAINING_CAMP_ID`（并确认 `/v1/gallery/camps` 里该活动状态有效）。
-- **AI DevSpace (+30)**：如果页面弹出 IAM 临时凭据同步授权框，脚本会直接停住不会自动点同意，这是有意保留的安全边界。
+- **鸿蒙每日 Star (+30)**：成长中心任务 `evaluator=external_check`、`need_daily_star=true`，判据是「当天对 `harmony-practice-center` 下尚未 Star 的仓库产生新的 Star 动作」，且必须由鸿蒙侧 `POST /api/growth/tasks/gitcode-star/submit` 校验确认才会结算 +30。GitCode 对已 Star 仓库重复 POST 是幂等的（不刷新 `starred_at`、不计分）；另外访问 `#practice-tasks` 会在 Star 前自动发一次空校验导致负缓存，GitCode 到鸿蒙校验也存在 10 秒～3 分钟同步延迟（高频轮询会触发 HTTP 429）。现行逻辑为：入口走 `/cases` 不提前污染缓存 → 从案例中心接口（`GET /api/cases`）全集筛选未 Star 仓 → Star 后本地记录当日已点仓（同日重跑直接复查、不白耗第二个仓）→ 退避轮询 `gitcode-star/submit`（覆盖约 4 分钟，遇 429 额外退避）。
+- **展览馆作品 (+200)**：`gallery-daily.sh` 只在每月 1~3 日由 `daily-run.sh` 触发（脚本内还会查本月是否已领）。投稿活动 ID 到期或换活动时，需要更新 `gallery-daily.sh` 里的 `TRAINING_CAMP_ID`（并确认 `/v1/gallery/camps` 里该活动状态有效）。遇到 `409 GALLERY.WORK.DUPLICATE` 会按「本月已存在、无需重复发布」正常收尾。
+- **AI DevSpace (+30)**：针对「临时凭据自动配置」弹窗（把当前登录用户的临时 AK/SK 注入自己的体验沙箱），脚本按 dialog 容器标题精确识别后自动同意（可设 `HWCLOUD_DEVSPACE_AUTO_AGREE_TEMP_CRED=0` 关闭）；其他授权、实名认证、付费/核时确认弹窗仍一律拦截不自动点。
 
 ## 日常怎么看
 
@@ -47,12 +47,12 @@ node control/doctor.mjs
 
 ## 改代码的规矩
 
-1. **双账号目录保持一致**：改了 `runner/scripts/` 里的业务逻辑，必须同步到 `runner2/scripts/`，否则两个账号行为会漂移。用自带脚本检查和同步：
+1. **双账号目录保持一致**：改了 `runner/harmony-daily.mjs` 或 `runner/scripts/` 里的业务逻辑，必须同步到 `runner2/`，否则两个账号行为会漂移。用自带脚本检查和同步：
    ```bash
    bash runner/scripts/code-sync.sh check
    bash runner/scripts/code-sync.sh apply
    ```
-   只有账号名、端口、目录等白名单字段允许两边不同。
+   只有账号名、端口、目录等白名单文件（`EXPECTED_DIFF`）允许两边不同；改动 `daily-run.sh` / `weekly-run.sh` 等白名单文件时，必须手动在 `runner/` 和 `runner2/` 两边同步修改。
 2. **不写死绝对路径**：Node 侧用 `runner/scripts/auth-utils.mjs` 里的 `dataDir()` 和 `control/paths.mjs` 里的 `ROOT`；Shell 侧按 `BASH_SOURCE` 推导目录。写死 `/root/hwcloud-grow` 会导致换机部署读不到数据。
 3. **时间统一按上海时区**：接口返回时间是 UTC，直接复用 `grow-api.mjs` 里的 `utcToShanghaiDate` / `isTodayShanghai`，不要自己拿 UTC 字符串 `startsWith`，凌晨 0~8 点会算错天。
 4. **页面点击**：Vue/React 组件尽量用 Playwright `locator.click()`，先滚入视口再点；裸 CDP 鼠标事件在部分组件上触发不了绑定。
