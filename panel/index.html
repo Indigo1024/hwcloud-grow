@@ -99,14 +99,26 @@
              padding-bottom:6px;scrollbar-width:thin}
   .barscroll::-webkit-scrollbar{height:6px}
   .barscroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:3px}
-  .bars{display:flex;align-items:flex-end;gap:6px;height:126px;padding:20px 2px 22px;
-        min-width:min-content}
-  .bars .b{flex:0 0 auto;width:18px;background:var(--grad);border-radius:5px 5px 0 0;
-           position:relative;min-height:4px;transition:height .5s}
-  .bars .b span{position:absolute;bottom:-20px;left:50%;transform:translateX(-50%);
-                font-size:10px;color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
-  .bars .b em{position:absolute;top:-18px;left:50%;transform:translateX(-50%);
-              font-size:10px;color:var(--txt2);font-style:normal;white-space:nowrap}
+  .bars{display:flex;align-items:flex-end;gap:6px;width:100%;min-width:max-content;
+        padding:6px 2px 2px}
+  .bar-col{flex:1 0 46px;display:flex;flex-direction:column;align-items:center;gap:5px;
+           min-width:46px}
+  .bar-col .bv{height:16px;line-height:16px;font-size:11px;font-weight:600;color:var(--txt2);
+               white-space:nowrap;font-variant-numeric:tabular-nums;transition:opacity .15s}
+  .bar-col .bv.zero{color:var(--dim);font-weight:400}
+  .bar-col .bv.hide{opacity:0}
+  .bar-col .btrack{width:100%;height:108px;display:flex;align-items:flex-end;justify-content:center;
+                   border-bottom:1px solid var(--line);padding-bottom:1px;
+                   background:linear-gradient(to top,rgba(40,50,76,.18) 1px,transparent 1px) 0 0/100% 36px}
+  .bar-col .b{width:22px;max-width:72%;background:var(--grad);border-radius:6px 6px 2px 2px;
+              min-height:4px;transition:height .4s ease,filter .18s}
+  .bar-col:hover .b{filter:brightness(1.15)}
+  .bar-col.today .b{background:linear-gradient(135deg,#2ecc71,#4c8dff);
+                    box-shadow:0 0 12px rgba(46,204,113,.32)}
+  .bar-col.empty-day .b{background:var(--line);opacity:.6}
+  .bar-col .bd{font-size:11px;color:var(--dim);white-space:nowrap;line-height:1.3;
+               font-variant-numeric:tabular-nums}
+  .bar-col.today .bd{color:var(--txt);font-weight:600}
 
   /* ---- 待完成任务列表 ---- */
   .task-list{display:flex;flex-direction:column;gap:8px}
@@ -320,9 +332,11 @@
     body{padding:14px 12px 32px}
     .accbtn{flex:1 1 100%}
     .tgrid{grid-template-columns:1fr}
-    .bars{gap:4px;height:110px}
-    .bars .b{width:14px}
-    .bars .b span,.bars .b em{font-size:9px}
+    .bars{gap:4px}
+    .bar-col{flex:0 0 42px;min-width:42px;gap:4px}
+    .bar-col .btrack{height:94px}
+    .bar-col .b{width:18px}
+    .bar-col .bv,.bar-col .bd{font-size:10px}
     #histWrap td:nth-child(1){width:25%;font-size:11px}
     #histWrap td:nth-child(2){width:31%;font-size:11.5px}
     #histWrap td:nth-child(3){width:16%;font-size:11px}
@@ -496,7 +510,7 @@
   </div>
 </div>
 
-<h2><span class="h2-l">每日积分增量</span> <a href="#" id="histToggle">显示数值</a></h2>
+<h2><span class="h2-l">每日积分增量</span> <a href="#" id="histToggle">隐藏数值</a></h2>
 <div class="card">
   <div id="chart"></div>
   <div class="note">
@@ -526,6 +540,7 @@ let ACC_META = {};
 let PENDING = [];
 let current = localStorage.getItem("hwcloud-acc") || "";
 let serverAuthed = true;
+let chartShowNum = true;
 
 function accDisplayName(id) {
   if (!id) return "—";
@@ -793,26 +808,34 @@ async function load() {
   $("links").innerHTML = items.map(([n, u]) =>
     `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)} ↗</a>`).join("");
 
-  // 每日增量图
+  // 每日增量图（独立列容器避免日期与数值重叠，窄屏自动滚到最新日期）
   const daily = (d.daily || []).slice(-30);
   if (!daily.length) {
     $("chart").innerHTML = '<div class="empty">暂无历史数据（明天起会累积）</div>';
   } else {
     const max = Math.max(...daily.map((x) => Math.max(Number(x.delta) || 0, 0)), 10);
-    let showNum = false;
     const render = () => {
+      $("histToggle").textContent = chartShowNum ? "隐藏数值" : "显示数值";
       $("chart").innerHTML = `<div class="barscroll"><div class="bars">` + daily.map((x) => {
         const dv = Number(x.delta) || 0;
-        const h = Math.max((Math.max(dv, 0) / max) * 78, 4);
-        return `<div class="b" style="height:${h}px" title="${esc(x.date)} +${dv}">
-          ${showNum ? `<em>+${dv}</em>` : ""}
-          <span>${esc(String(x.date || "").slice(5))}</span></div>`;
+        const hasVal = x.hasDelta !== false && dv > 0;
+        const isToday = x.date === d.todayDate;
+        const h = hasVal ? Math.max(Math.round((dv / max) * 92), 6) : 4;
+        const valTxt = x.hasDelta === false ? "—" : `+${dv}`;
+        const cls = `bar-col${isToday ? " today" : ""}${!hasVal ? " empty-day" : ""}`;
+        return `<div class="${cls}" title="${esc(x.date)} ${esc(valTxt)}（总分 ${x.beans ?? "—"}）">
+          <div class="bv${!hasVal ? " zero" : ""}${chartShowNum ? "" : " hide"}">${esc(valTxt)}</div>
+          <div class="btrack"><div class="b" style="height:${h}px"></div></div>
+          <div class="bd">${esc(String(x.date || "").slice(5))}</div>
+        </div>`;
       }).join("") + `</div></div>`;
+      const sc = $("chart").querySelector(".barscroll");
+      if (sc && sc.scrollWidth > sc.clientWidth) sc.scrollLeft = sc.scrollWidth;
     };
     render();
     $("histToggle").onclick = (e) => {
-      e.preventDefault(); showNum = !showNum;
-      e.target.textContent = showNum ? "隐藏数值" : "显示数值";
+      e.preventDefault();
+      chartShowNum = !chartShowNum;
       render();
     };
   }
