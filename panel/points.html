@@ -199,7 +199,7 @@ async function load() {
   const L = d.links || {};
   const items = [
     ["积分兑换", L.exchange], ["成长中心", L.grow], ["每日任务", L.missions],
-    ["发布作品", L.gallery], ["写文章", L.bbs], ["扫码/登录", L.scan],
+    ["扫码/登录", L.scan],
   ].filter(([, u]) => u);
   $("links").innerHTML = items.map(([n, u]) =>
     `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)} ↗</a>`).join("");

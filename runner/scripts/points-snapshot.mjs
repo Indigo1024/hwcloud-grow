@@ -50,8 +50,6 @@ const log = (...a) => !QUIET && console.log(`[${new Date().toISOString().slice(1
 const LINKS = {
   grow: "https://grow.developer.huaweicloud.com/",
   console: "https://console.huaweicloud.com", // 华为云控制台
-  gallery: "https://gallery.developer.huaweicloud.com/gallery/submit-guide",
-  bbs: "https://bbs.huaweicloud.com/blogs/article",
   scan: "/scan.html",
 };
 
@@ -99,7 +97,12 @@ async function main() {
 
   let payload;
   try {
-    const beans = await api.bonusBeans();
+    let beans = await api.bonusBeans();
+    if (beans === null && !String(api.lastError || "").includes("network-flap")) {
+      // 偶发瞬时接口抖动会被判成 null，间隔 3 秒复查一次再决定是否登录态失效
+      await new Promise((r) => setTimeout(r, 3000));
+      beans = await api.bonusBeans();
+    }
 
     if (beans === null) {
       // 区分「未登录」与「网络抖动」：掉线是 401 not-login；网络抖动 lastError 带 network-flap，
@@ -273,8 +276,8 @@ async function main() {
  * 从成长中心页面读昵称。
  *
  * 页面里有两个身份：
- *   - .header-user          → 华为云登录账号，如 hw_account_main
- *   - .user-message-view-userValue → 社区昵称，如 yd_main
+ *   - .header-user          → 华为云登录账号，如 hid_example_user
+ *   - .user-message-view-userValue → 社区昵称，如 example_nick
  * 页面上要和社区对应，取后者更直观；取不到再回退到账号名、最后回退到配置里的 label。
  *
  * @param {GrowApi} api

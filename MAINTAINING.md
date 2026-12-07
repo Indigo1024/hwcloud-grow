@@ -26,7 +26,7 @@ node control/doctor.mjs
 
 ### 3. 单个任务失败
 
-看对应日志（`runner/logs/daily-YYYYMMDD.log`、`weekly-YYYYMMDD.log` 或面板里的任务日志）：
+看对应日志，包括 `runner/logs/daily-YYYYMMDD.log`、`weekly-YYYYMMDD.log` 或面板里的任务日志：
 
 - `未找到...按钮` / `clicked=false`：页面 DOM 改了，开浏览器看实际元素改选择器。
 - `HTTP 401/403/404`：接口变了、PAT 过期或资格受限，去 DevTools 对一下线上真实请求。
@@ -34,15 +34,20 @@ node control/doctor.mjs
 
 几个近期踩过的具体坑：
 
-- **鸿蒙每日 Star (+30)**：成长中心任务 `evaluator=external_check`、`need_daily_star=true`，判据是「当天对 `harmony-practice-center` 下尚未 Star 的仓库产生新的 Star 动作」，且必须由鸿蒙侧 `POST /api/growth/tasks/gitcode-star/submit` 校验确认才会结算 +30。GitCode 对已 Star 仓库重复 POST 是幂等的（不刷新 `starred_at`、不计分）；另外访问 `#practice-tasks` 会在 Star 前自动发一次空校验导致负缓存，GitCode 到鸿蒙校验也存在 10 秒～3 分钟同步延迟（高频轮询会触发 HTTP 429）。现行逻辑为：入口走 `/cases` 不提前污染缓存 → 从案例中心接口（`GET /api/cases`）全集筛选未 Star 仓 → Star 后本地记录当日已点仓（同日重跑直接复查、不白耗第二个仓）→ 退避轮询 `gitcode-star/submit`（覆盖约 4 分钟，遇 429 额外退避）。
-- **展览馆作品 (+200)**：`gallery-daily.sh` 只在每月 1~3 日由 `daily-run.sh` 触发（脚本内还会查本月是否已领）。投稿活动 ID 到期或换活动时，需要更新 `gallery-daily.sh` 里的 `TRAINING_CAMP_ID`（并确认 `/v1/gallery/camps` 里该活动状态有效）。遇到 `409 GALLERY.WORK.DUPLICATE` 会按「本月已存在、无需重复发布」正常收尾。
-- **AI DevSpace (+30)**：针对「临时凭据自动配置」弹窗（把当前登录用户的临时 AK/SK 注入自己的体验沙箱），脚本按 dialog 容器标题精确识别后自动同意（可设 `HWCLOUD_DEVSPACE_AUTO_AGREE_TEMP_CRED=0` 关闭）；其他授权、实名认证、付费/核时确认弹窗仍一律拦截不自动点。
+- **鸿蒙每日 Star (+30)**：成长中心任务 `evaluator=external_check`、`need_daily_star=true`，判据是「当天对 `harmony-practice-center` 下尚未 Star 的仓库产生新的 Star 动作」，且必须由鸿蒙侧 `POST /api/growth/tasks/gitcode-star/submit` 校验确认才会结算 +30。GitCode 对已 Star 仓库重复 POST 是幂等的，不会刷新 `starred_at` 也不计分；访问 `#practice-tasks` 还会在 Star 前自动发一次空校验导致负缓存，GitCode 到鸿蒙校验也存在 10 秒～3 分钟同步延迟，高频轮询会触发 HTTP 429。现行逻辑为：入口走 `/cases` 不提前污染缓存 → 从案例中心接口 `GET /api/cases` 全集筛选未 Star 仓 → Star 后本地记录当日已点仓，同日重跑直接复查、不白耗第二个仓 → 退避轮询 `gitcode-star/submit`，覆盖约 4 分钟并在遇 429 时额外退避。
+- **面板与三站绑定区**：面板源码在 `panel/index.html`，快捷入口已精简为成长中心、服务器查看、扫码登录，下方「GitCode 授权与三站绑定」统一展示 PAT 令牌与鸿蒙、Agent、AI 云原生三个独立绑定站点的入口。修改 `panel/` 后必须跑 `bash control/deploy-panel.sh` 同步到静态目录并重启 `hw-points-panel`，再比对源码与部署目录 md5 确认生效。
+- **积分快照防抖**：`runner/scripts/points-snapshot.mjs` 在首次查询余额返回 `null` 且非明确网络抖动时，会等待 3 秒复查一次再判定登录态失效，减少瞬时接口抖动误报。
+- **AI 云原生每日实践 (+30)**：入口在 `runner/scripts/cloudnative-daily.mjs`。从 `GET /api/v1/practices?page_size=100` 筛选 `start_button_enabled === true` 的实操案例，打开详情页浏览 35 秒，先把「开始实践」按钮滚动到视口中央再点击，触发 `POST /api/v1/practices/<id>/start` 计分。
+- **AI 云原生每周提 Issue (+60)**：入口在 `runner/scripts/cloudnative-issue.mjs`，目标仓库为 `Lingxi-HandsOn/PracticeHub`。该站点 `aidevbp.developer.huaweicloud.com` 拥有独立的 GitCode OAuth 绑定库，不与 Agent 中心或鸿蒙中心互通；且其 `/api/v1/growth/*` 接口要求页面先通过 `/api/v1/auth/huawei/eui-session` 换取 JWT 并写入 `localStorage` 的 `practicehub.access_token`，裸 fetch 不带 Bearer 会返回 401。脚本会先检查站点绑定状态，未绑定时返回退出码 3 阻止白提；若此前在绑定前提过无效 Issue，绑定完成后重跑会自动补提一条有效 Issue。
+- **Agent 每周 Star (+50)**：执行前通过 `probeAgentStarAvailability` 比对组织仓库全集与已 Star 集合，有剩余库存时执行，点完全部组织仓库后直接正常收手、不再置退出码 2 报失败，等官方上新仓自动恢复。
+- **展览馆作品 (+200)**：`gallery-daily.sh` 只在每月 1~3 日由 `daily-run.sh` 触发，脚本内还会按本月是否已领做幂等。投稿活动 ID 到期或换活动时，需要更新 `gallery-daily.sh` 里的 `TRAINING_CAMP_ID` 并确认 `/v1/gallery/camps` 里该活动状态有效。遇到 `409 GALLERY.WORK.DUPLICATE` 会按「本月已存在、无需重复发布」正常收尾。
+- **AI DevSpace (+30)**：针对「临时凭据自动配置」弹窗，脚本按 dialog 容器标题精确识别后自动同意，可设 `HWCLOUD_DEVSPACE_AUTO_AGREE_TEMP_CRED=0` 关闭；其他授权、实名认证、付费或核时确认弹窗仍一律拦截不自动点。
 
 ## 日常怎么看
 
 不用天天守着，隔一两天扫一眼面板就行：
 
-- 看顶部今日/本周积分增量，正常单号每日 80 分，每周一多出 Agent 任务 110 分（账号如果把 `agent-best-practices` 组织下的仓库全 Star 完了，周 Star 任务自然不再产生分）。
+- 看顶部今日和本周积分增量，正常单号每日自动保底 110 分，每周自动保底 120 分，Agent 组织仍有未 Star 仓库时每周额外多 50 分；所有账号的 Agent 仓库点完后该周任务自动收手，不再标红失败。
 - 日志和 `state/` 记录会自动滚动保留，不需要手动清。
 
 ## 改代码的规矩
@@ -52,7 +57,7 @@ node control/doctor.mjs
    bash runner/scripts/code-sync.sh check
    bash runner/scripts/code-sync.sh apply
    ```
-   只有账号名、端口、目录等白名单文件（`EXPECTED_DIFF`）允许两边不同；改动 `daily-run.sh` / `weekly-run.sh` 等白名单文件时，必须手动在 `runner/` 和 `runner2/` 两边同步修改。
+   只有 `EXPECTED_DIFF` 白名单里的账号名、端口、目录等文件允许两边不同；改动 `daily-run.sh` 或 `weekly-run.sh` 等白名单文件时，必须手动在 `runner/` 和 `runner2/` 两边同步修改。
 2. **不写死绝对路径**：Node 侧用 `runner/scripts/auth-utils.mjs` 里的 `dataDir()` 和 `control/paths.mjs` 里的 `ROOT`；Shell 侧按 `BASH_SOURCE` 推导目录。写死 `/root/hwcloud-grow` 会导致换机部署读不到数据。
 3. **时间统一按上海时区**：接口返回时间是 UTC，直接复用 `grow-api.mjs` 里的 `utcToShanghaiDate` / `isTodayShanghai`，不要自己拿 UTC 字符串 `startsWith`，凌晨 0~8 点会算错天。
 4. **页面点击**：Vue/React 组件尽量用 Playwright `locator.click()`，先滚入视口再点；裸 CDP 鼠标事件在部分组件上触发不了绑定。
@@ -63,9 +68,9 @@ node control/doctor.mjs
 新版任务的调度链路如下：
 
 1. 在 `runner/scripts/` 写好实际执行脚本（必须幂等，先查任务状态再动作）。
-2. 在 `runner/scripts/grow-v2-run.mjs` 里注册 `actions`、`tags` 和所属 `groups`（`daily` / `weekly` / `monthly`）。
-3. 在 `control/tasks.mjs` 加面板任务项（如涉及人工步骤设 `manualOnly: true`）。
-4. 如需给三方 Agent 识别，同步更新 `manifest.json`（规范见 `docs/task-manifest-spec.md`）和 `skill/SKILL.md`。
+2. 在 `runner/scripts/grow-v2-run.mjs` 里注册 `actions`、`tags` 和所属 `groups`，可选 `daily` / `weekly` / `monthly`。
+3. 在 `control/tasks.mjs` 加面板任务项，涉及人工步骤则设 `manualOnly: true`。
+4. 如需给三方 Agent 识别，同步更新 `manifest.json` 和 `skill/SKILL.md`，清单字段规范见 `docs/task-manifest-spec.md`。
 5. 同步 `runner2/`：跑 `bash runner/scripts/code-sync.sh apply`。
 
 ## 改完提交前必跑

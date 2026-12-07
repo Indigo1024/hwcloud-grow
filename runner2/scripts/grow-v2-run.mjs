@@ -14,13 +14,13 @@ async function runAction(bin, args) {
   });
 }
 const period=process.argv[2]||'daily';
-const actions={checkin:null,devspace:['node','scripts/devspace-py-style.mjs'],'harmony-view':['node','harmony-daily.mjs','--view-only'],'harmony-star':['node','harmony-daily.mjs'],'agent-star':['node','scripts/agent-run.mjs','--headless','--task=T_AI_OFFICE_STAR'],'agent-issue':['node','scripts/agent-run.mjs','--headless','--task=T_AI_OFFICE_ISSUE'],gallery:['bash','scripts/gallery-daily.sh']};
-const tags={checkin:'daily_login',devspace:'ai_devspace_try','harmony-view':'hm_daily_case_view','harmony-star':'hm_star_case_repo','agent-star':'star_practice_repo','agent-issue':'issue_feedback_practice_repo',gallery:'publish_work_gallery'};
-const groups={daily:['checkin','devspace','harmony-view','harmony-star'],weekly:['agent-star','agent-issue'],monthly:['gallery']};
+const actions={checkin:null,devspace:['node','scripts/devspace-py-style.mjs'],'harmony-view':['node','harmony-daily.mjs','--view-only'],'harmony-star':['node','harmony-daily.mjs'],'agent-star':['node','scripts/agent-run.mjs','--headless','--task=T_AI_OFFICE_STAR'],'agent-issue':['node','scripts/agent-run.mjs','--headless','--task=T_AI_OFFICE_ISSUE'],'cloudnative-daily':['node','scripts/cloudnative-daily.mjs'],'cloudnative-issue':['node','scripts/cloudnative-issue.mjs'],gallery:['bash','scripts/gallery-daily.sh']};
+const tags={checkin:'daily_login',devspace:'ai_devspace_try','harmony-view':'hm_daily_case_view','harmony-star':'hm_star_case_repo','agent-star':'star_practice_repo','agent-issue':'issue_feedback_practice_repo','cloudnative-daily':'ai_native_daily_case','cloudnative-issue':'ai_native_weekly_issue',gallery:'publish_work_gallery'};
+const groups={daily:['checkin','devspace','harmony-view','harmony-star','cloudnative-daily'],weekly:['agent-star','agent-issue','cloudnative-issue'],monthly:['gallery']};
 // 每个任务对应的积分流水关键词与分值：官方任务状态常延迟几分钟才置 isFinish，
 // 只看 isFinish 会把「实际已入账」判成失败（历史上几乎每天都显示失败(2)）。
 // 所以状态未更新时，再用流水做一次终审。
-const bonusOf={checkin:{kw:'签到',pts:10},devspace:{kw:'DevSpace',pts:30},'harmony-view':{kw:'浏览',pts:10},'harmony-star':{kw:'Star一个鸿蒙',pts:30},'agent-star':{kw:'Star一个Agent',pts:50},'agent-issue':{kw:'Issue',pts:60},gallery:{kw:'展览馆',pts:200}};
+const bonusOf={checkin:{kw:'签到',pts:10},devspace:{kw:'DevSpace',pts:30},'harmony-view':{kw:'浏览',pts:10},'harmony-star':{kw:'Star一个鸿蒙',pts:30},'agent-star':{kw:'Star一个Agent',pts:50},'agent-issue':{kw:'Agent',pts:60},'cloudnative-daily':{kw:'云原生',pts:30},'cloudnative-issue':{kw:'云原生',pts:60},gallery:{kw:'展览馆',pts:200}};
 const keys=groups[period]||[period];
 const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
 let ctx, api;
@@ -47,7 +47,8 @@ async function paidByFlow(key){
   const uwd=new Date(Date.UTC(wy,wm-1,wd)).getUTCDay();
   const ws=new Date(Date.UTC(wy,wm-1,wd-((uwd+6)%7))).toISOString().slice(0,10);
   const month=day.slice(0,7);
-  const inWindow=(d)=>key==='agent-star'||key==='agent-issue'?d>=ws:(key==='gallery'?d.startsWith(month):d===day);
+  const weeklyKeys=new Set(['agent-star','agent-issue','cloudnative-issue']);
+  const inWindow=(d)=>weeklyKeys.has(key)?d>=ws:(key==='gallery'?d.startsWith(month):d===day);
   return flows.some(f=>{
     const d=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date(f.time));
     return inWindow(d)&&String(f.source||'').includes(spec.kw)&&Number(f.points)===spec.pts;
@@ -67,15 +68,9 @@ async function runKey(key){
     for(let i=0;i<3;i++){result=await api.signIn();if(result?.ok)break;await new Promise(r=>setTimeout(r,8000));await freshApi();}
     if(!result?.ok){console.log(`${key}: 签到未确认（${result?.error||'unknown'}），记为失败并继续其他任务`);process.exitCode=2;return;}
   }else{
-    const [bin,...args]=actions[key];
-    const code=await runAction(bin,args);
-    if(code!==0){console.log(`${key}: 执行失败，保留失败结果并继续其他独立任务`);process.exitCode=2;return;}
-    // Agent Star +50：先判断「上游还有没有可点的仓库」再决定做不做。
-    //
-    // 官方只认 agent-best-practices 组织下仓库的**新** Star 动作，GitCode 又不能取消 Star，
-    // 所以组织仓库点完就真的做不了了，只能等官方上新仓（用户 2026-12-07 明确指出这一点）。
-    // 旧实现照跑，动作完成后 isFinish 一直 false、流水也没有，被当失败 → 退出码 2，
-    // 面板一周都在报错，实际只是「本周没库存」。现在有库存才做，没库存就跳过且不算失败。
+    // Agent Star +50：执行前先判断「上游还有没有可点的仓库」再决定做不做。
+    // 官方只认 agent-best-practices 组织下仓库的新 Star 动作，GitCode 又不能取消 Star，
+    // 点完就真的做不了了，只能等官方上新仓。先探测可以省掉无效拉起浏览器，耗尽时直接正常收手。
     if (key === 'agent-star') {
       const avail = await probeAgentStarAvailability(HWCLOUD_ACCOUNT).catch(() => null);
       if (avail?.state === 'exhausted') {
@@ -85,6 +80,17 @@ async function runKey(key){
       if (avail?.state === 'available') {
         console.log(`${key}: 上游还有 ${avail.unstarred.length}/${avail.targets} 个未 Star 仓库，继续执行`);
       }
+    }
+    const [bin,...args]=actions[key];
+    const code=await runAction(bin,args);
+    if(code!==0){
+      if (key === 'cloudnative-issue' && code === 3) {
+        console.log(`${key}: AI 云原生站尚未绑定 GitCode 账号，需先在 https://aidevbp.developer.huaweicloud.com/#tasks 完成一次授权绑定`);
+      } else {
+        console.log(`${key}: 执行失败，保留失败结果并继续其他独立任务`);
+      }
+      process.exitCode=2;
+      return;
     }
 
     // 动作成功后留少量结算窗口（最多复查 3 轮，每轮间隔 6 秒），避免刚完成还没写进流水/isFinish 被误判失败

@@ -105,25 +105,46 @@ export const TASKS = [
     points: 30,
   },
   {
+    key: "cloudnative-daily",
+    title: "AI 云原生实践案例",
+    desc: "浏览 AI 云原生实践案例 30 秒并点开始实践，每日 +30",
+    script: ["node", "scripts/grow-v2-run.mjs", "cloudnative-daily"],
+    timeoutMs: 420000,
+    period: "daily",
+    points: 30,
+  },
+  {
+    key: "full-weekly",
+    title: "完整每周流程",
+    desc: "一键跑完本周全部自动周任务（Agent Star 视库存 + Agent Issue + AI 云原生 Issue）",
+    script: ["bash", "scripts/weekly-run.sh"],
+    timeoutMs: 1800000,
+    period: "weekly",
+    points: 0,
+  },
+  {
     key: "agent-star",
     title: "Star Agent 代码仓",
-    desc: "每周 Star 一个 Agent 开发实践中心代码仓，每周 +50",
+    desc: "每周 Star 一个 Agent 开发实践中心代码仓，每周 +50（上游点完自动收手）",
     script: ["node", "scripts/grow-v2-run.mjs", "agent-star"],
     timeoutMs: 300000,
     period: "weekly",
     points: 50,
-    // 仅对**尚未点完组织仓库**的账号显示。
-    // 主号已把 agent-best-practices 组织 32 个仓库全部 Star 完（未 Star 的为 0），
-    // GitCode 又不提供取消 Star 的接口 —— 对该账号这是一次性任务，已完成，
-    // 面板不该再摆一个永远"未完成"的按钮（2026-11-11 用户确认）。
-    // 账号2 只用了 11/32，仍能继续拿分，所以对它保留。
-
   },
   {
     key: "agent-issue",
     title: "Agent 仓提 Issue",
     desc: "每周给 Agent 开发实践中心代码仓提 Issue，每周 +60",
     script: ["node", "scripts/grow-v2-run.mjs", "agent-issue"],
+    timeoutMs: 600000,
+    period: "weekly",
+    points: 60,
+  },
+  {
+    key: "cloudnative-issue",
+    title: "AI 云原生提 Issue",
+    desc: "每周给 Lingxi-HandsOn/PracticeHub 提 Issue，每周 +60（需在云原生站单独授权 GitCode）",
+    script: ["node", "scripts/grow-v2-run.mjs", "cloudnative-issue"],
     timeoutMs: 600000,
     period: "weekly",
     points: 60,
@@ -162,7 +183,7 @@ export const FULL_DAILY = {
   //   签到/发文/DevSpace/鸿蒙 → 展览馆（月）→ Agent Star/Issue（周）→ 报告
   // 这样只要这个按钮/定时开关一开，当天该做的全套都会处理。
   title: "完整每日流程",
-  desc: "新版签到 → DevSpace → 鸿蒙（每日80）；周/月独立调度；人工任务不执行",
+  desc: "签到 → DevSpace → 鸿蒙 → AI云原生（每日保底 110）；周/月独立调度；人工任务不执行",
   script: ["bash", "scripts/daily-run.sh"],
   timeoutMs: 3600000,
   period: "daily",

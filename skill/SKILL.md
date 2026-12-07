@@ -16,7 +16,7 @@ version: 2.0.0
 
 - 仓库：`https://github.com/Indigo1024/hwcloud-grow.git`
 - 任务清单：`manifest.json`
-- 执行器：`runner/`（第二账号：`runner2/`）
+- 执行器：`runner/`，第二账号在 `runner2/`
 - 自检与控制脚本：`control/`
 
 ## 执行步骤
@@ -66,10 +66,10 @@ bash control/gitcode-token-set.sh main <GitCode_PAT>
 跑完不需要每项停下来问用户，按需直接执行：
 
 ```bash
-# 每日全套（签到 + AI DevSpace + 鸿蒙浏览 + 鸿蒙 Star；每月 1~3 日顺带尝试展览馆）
+# 每日全套：签到 + AI DevSpace + 鸿蒙浏览 + 鸿蒙 Star + AI 云原生实践；每月 1~3 日顺带尝试展览馆
 bash runner/scripts/daily-run.sh
 
-# 每周全套（Agent 仓 Star + 提 Issue）
+# 每周全套：Agent 仓 Star + Agent 提 Issue + AI 云原生提 Issue
 bash runner/scripts/weekly-run.sh
 
 # 单独补跑某一项（在 runner/ 目录下）
@@ -78,18 +78,20 @@ node scripts/grow-v2-run.mjs checkin
 node scripts/grow-v2-run.mjs devspace
 node scripts/grow-v2-run.mjs harmony-view
 node scripts/grow-v2-run.mjs harmony-star
+node scripts/grow-v2-run.mjs cloudnative-daily
 node scripts/grow-v2-run.mjs agent-star
 node scripts/grow-v2-run.mjs agent-issue
+node scripts/grow-v2-run.mjs cloudnative-issue
 node scripts/grow-v2-run.mjs gallery
 ```
 
-执行完后刷新一次积分快照（`daily-run.sh` 和 `weekly-run.sh` 末尾已自动调用）：
+执行完后刷新一次积分快照，`daily-run.sh` 和 `weekly-run.sh` 末尾已自动调用：
 
 ```bash
 bash runner/scripts/refresh-points.sh
 ```
 
-汇报结果时，以官方任务状态（`isFinish`）和积分明细为准，不要把进程退出码 0 直接说成已到账；遇到登录态失效、缺少 PAT、资格受限或接口报错时如实说明。
+汇报结果时，以官方任务状态 `isFinish` 和积分明细为准，不要把进程退出码 0 直接说成已到账；遇到登录态失效、缺少 PAT、资格受限或接口报错时如实说明。
 
 ## 新版任务列表
 
@@ -99,8 +101,10 @@ bash runner/scripts/refresh-points.sh
 | 每日 | `devspace` | 体验 AI DevSpace | 30 | 自动；「临时凭据自动配置」弹窗经本人授权自动同意 |
 | 每日 | `harmony-view` | 浏览鸿蒙案例 | 10 | 自动 |
 | 每日 | `harmony-star` | Star 鸿蒙案例仓 | 30 | 自动，需 GitCode PAT；从案例中心挑未 Star 仓并退避轮询官方校验 |
-| 每周 | `agent-star` | Star Agent 实践中心仓 | 50 | 自动，需 GitCode PAT 且有未 Star 仓库 |
+| 每日 | `cloudnative-daily` | 体验 AI 云原生实践案例 | 30 | 自动，浏览实操案例 35 秒并点击「开始实践」 |
+| 每周 | `agent-star` | Star Agent 实践中心仓 | 50 | 自动，需 GitCode PAT，执行前探测库存，点完自动收手 |
 | 每周 | `agent-issue` | 给 Agent 实践中心仓提 Issue | 60 | 自动，需 GitCode PAT |
+| 每周 | `cloudnative-issue` | 给 AI 云原生实践中心提 Issue | 60 | 自动，需 GitCode PAT 并在云原生站单独授权绑定 |
 | 每月 | `gallery` | 展览馆发布作品 | 200 | 自动（每月 1~3 日窗口），需配置作品仓和 AK/SK |
 | 每周 | `harmony-practice` | 鸿蒙案例云端编译实践 | 100 | 人工任务，禁止自动触发 |
 | 一次性 | `grape-star` | GitHub Grape Star | 50 | 人工任务，禁止自动触发 |

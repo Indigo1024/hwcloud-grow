@@ -1,6 +1,6 @@
 {
   "spec_version": "1.0.0",
-  "generated_at": "2026-11-03T09:41:19.707Z",
+  "generated_at": "2026-12-07T11:00:00.000Z",
   "portal": {
     "name": "华为云成长中心 · Agent 自动任务",
     "url": "<你的门户主机>/grow-portal/",
@@ -63,6 +63,19 @@
       "manual_only": false
     },
     {
+      "task_id": "T_AI_NATIVE_DAILY",
+      "title": "体验AI云原生实践案例",
+      "description": "在AI云原生开发实践中心浏览实操案例超过30秒并点击开始实践",
+      "points": 30,
+      "recurrence": "daily",
+      "task_tag": "ai_native_daily_case",
+      "auto_run": true,
+      "max_completions": 1,
+      "risk_level": "low",
+      "entry_url": "https://aidevbp.developer.huaweicloud.com/#tasks",
+      "manual_only": false
+    },
+    {
       "task_id": "T_AI_OFFICE_STAR",
       "title": "每周Star一个Agent开发实践中心代码仓",
       "description": "每周Star一个Agent开发实践中心代码仓",
@@ -86,6 +99,19 @@
       "max_completions": 1,
       "risk_level": "medium",
       "entry_url": "https://grow.developer.huaweicloud.com/",
+      "manual_only": false
+    },
+    {
+      "task_id": "T_AI_NATIVE_ISSUE",
+      "title": "给AI云原生开发实践中心提 Issue",
+      "description": "在 Lingxi-HandsOn/PracticeHub 仓库提交有效 Issue，需单独完成云原生站 GitCode 授权",
+      "points": 60,
+      "recurrence": "weekly",
+      "task_tag": "ai_native_weekly_issue",
+      "auto_run": true,
+      "max_completions": 1,
+      "risk_level": "medium",
+      "entry_url": "https://aidevbp.developer.huaweicloud.com/#tasks",
       "manual_only": false
     },
     {

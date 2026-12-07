@@ -76,10 +76,10 @@ function flowsForPeriod(acc, period) {
   if (period === "daily") {
     startDash = todaySh;
   } else if (period === "weekly") {
-    const d0 = new Date(`${todaySh}T00:00:00+08:00`);
-    const wd = (d0.getUTCDay() + 6) % 7; // 周一=0
-    d0.setUTCDate(d0.getUTCDate() - wd);
-    startDash = d0.toISOString().slice(0, 10);
+    // 用上海日历日期构造纯 UTC 日期再算周一，避免周一 0~8 点偏移到上周一
+    const [y, m, dayNum] = todaySh.split("-").map(Number);
+    const uwd = new Date(Date.UTC(y, m - 1, dayNum)).getUTCDay();
+    startDash = new Date(Date.UTC(y, m - 1, dayNum - ((uwd + 6) % 7))).toISOString().slice(0, 10);
   } else if (period === "monthly") {
     startDash = `${todaySh.slice(0, 7)}-01`;
   }
@@ -116,15 +116,23 @@ function isTodayShanghai(timeStr) {
   return utcToShanghaiDate(timeStr) === want;
 }
 
-/** 积分明细里的 time 是 UTC，换算成上海日期 YYYY-MM-DD */
-function utcToShanghaiDate(timeStr) {
-  const s = String(timeStr || "").trim();
+/** 积分明细里的 time 可能是毫秒时间戳（新版 grow-v2）或 UTC 字符串，统一换算成上海日期 YYYY-MM-DD */
+function utcToShanghaiDate(timeVal) {
+  const shFmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+  });
+  if (typeof timeVal === "number" && Number.isFinite(timeVal)) {
+    return shFmt.format(new Date(timeVal));
+  }
+  const s = String(timeVal || "").trim();
+  if (/^\d{10,13}$/.test(s)) {
+    const ms = s.length === 10 ? Number(s) * 1000 : Number(s);
+    return shFmt.format(new Date(ms));
+  }
   const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
   if (!m) return s.slice(0, 10);
   const utc = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
-  }).format(new Date(utc));
+  return shFmt.format(new Date(utc));
 }
 
 /** 每个任务对应「已到账」的明细来源关键字（跟积分明细里的中文名对上） */
@@ -135,13 +143,14 @@ const DONE_HINTS = {
   "harmony-view": /鸿蒙案例|浏览一个案例/,
   // 鸿蒙 Star：必须带「鸿蒙」，否则会误匹配到 Agent 的 Star
   "harmony-star": /Star一个鸿蒙|鸿蒙.*Star/i,
-  // Agent 中心两个周任务：明细名是「每周Star一个Agent开发实践中心代码仓」
-  // 与「每周给Agent开发实践中心代码仓提 Issue」，两者都必须带 Agent 才算，
-  // 否则「每日Star一个鸿蒙案例代码仓」会被误判成 Agent 的 Star（2026-11-11 发现）。
+  "cloudnative-daily": /云原生.*案例|体验.*云原生/i,
+  // Agent 中心两个周任务：必须带 Agent，避免与鸿蒙 Star 或云原生 Issue 串匹配
   "agent-star": /Agent.*Star|Star.*Agent/i,
-  "agent-issue": /Agent.*Issue|提 ?Issue/i,
+  "agent-issue": /Agent.*Issue/i,
+  "cloudnative-issue": /云原生.*Issue/i,
   "lab-weekly": /实验/,
   gallery: /展览馆|作品/,
+  "full-weekly": null,
   refresh: null,
 };
 
