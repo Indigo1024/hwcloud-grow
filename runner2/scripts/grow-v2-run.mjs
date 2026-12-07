@@ -2,7 +2,9 @@
 import {chromium} from 'playwright';
 import {GrowApi} from './grow-api.mjs';
 import {resolveAuthFile} from './auth-utils.mjs';
+import {probeAgentStarAvailability} from './gitcode-tasks.mjs';
 import {spawn} from 'node:child_process';
+const HWCLOUD_ACCOUNT = process.env.HWCLOUD_ACCOUNT || 'main';
 async function runAction(bin, args) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { stdio: 'inherit', env: process.env });
@@ -38,8 +40,12 @@ async function paidByFlow(key){
   if(!flows) return false;
   const now=new Date();
   const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(now);
-  const wd=(now.getUTCDay()+6)%7;
-  const ws=new Date(now.getTime()-(wd*86400000)).toISOString().slice(0,10);
+  // 周起点必须按上海日历日期算，不能用 now.getUTCDay()：
+  // 那个是「周四 UTC」的星期，而上海已经可能是周五/周一，窗口会错一天。
+  // 构造纯 UTC 日期再取星期，避开时区换算（2026-12-07 与 gitcode-tasks 同批修）。
+  const [wy,wm,wd]=day.split('-').map(Number);
+  const uwd=new Date(Date.UTC(wy,wm-1,wd)).getUTCDay();
+  const ws=new Date(Date.UTC(wy,wm-1,wd-((uwd+6)%7))).toISOString().slice(0,10);
   const month=day.slice(0,7);
   const inWindow=(d)=>key==='agent-star'||key==='agent-issue'?d>=ws:(key==='gallery'?d.startsWith(month):d===day);
   return flows.some(f=>{
@@ -64,6 +70,23 @@ async function runKey(key){
     const [bin,...args]=actions[key];
     const code=await runAction(bin,args);
     if(code!==0){console.log(`${key}: 执行失败，保留失败结果并继续其他独立任务`);process.exitCode=2;return;}
+    // Agent Star +50：先判断「上游还有没有可点的仓库」再决定做不做。
+    //
+    // 官方只认 agent-best-practices 组织下仓库的**新** Star 动作，GitCode 又不能取消 Star，
+    // 所以组织仓库点完就真的做不了了，只能等官方上新仓（用户 2026-12-07 明确指出这一点）。
+    // 旧实现照跑，动作完成后 isFinish 一直 false、流水也没有，被当失败 → 退出码 2，
+    // 面板一周都在报错，实际只是「本周没库存」。现在有库存才做，没库存就跳过且不算失败。
+    if (key === 'agent-star') {
+      const avail = await probeAgentStarAvailability(HWCLOUD_ACCOUNT).catch(() => null);
+      if (avail?.state === 'exhausted') {
+        console.log(`${key}: 上游 ${avail.targets} 个仓库已全部 Star，本周无可点仓库，收手（等官方上新仓自动恢复）`);
+        return;
+      }
+      if (avail?.state === 'available') {
+        console.log(`${key}: 上游还有 ${avail.unstarred.length}/${avail.targets} 个未 Star 仓库，继续执行`);
+      }
+    }
+
     // 动作成功后留少量结算窗口（最多复查 3 轮，每轮间隔 6 秒），避免刚完成还没写进流水/isFinish 被误判失败
     let settled = false;
     let lastErr = null;

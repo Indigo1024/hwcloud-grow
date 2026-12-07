@@ -322,6 +322,17 @@ async function checkSessionInner() {
  *   - 不等待、不阻塞保活循环：后台执行，日志进 runner 自己的 logs 目录。
  */
 let lastDailyRunAt = 0;
+/**
+ * 触发当日 + 当周任务。
+ *
+ * 2026-12-06 修：此前扫码/保活成功只拉 daily-run.sh，weekly-run.sh 从不由守护触发，
+ * 只能等 cron 周一 09:00。用户扫完码当天每周任务（Agent Star / Agent Issue）就一直没做，
+ * 面板上看着「已登录却停在未完成」。现在两个都拉：
+ *   - daily-run.sh / weekly-run.sh 各自带 flock 锁 + schedule-gate 开关 + grow-v2-run 内部
+ *     逐项按官方 isFinish/流水幂等，已完成的项会跳过，所以多跑没有副作用；
+ *   - 两者用不同的锁文件（grow-v2-<acc>.lock 是同一个？见下），因此串行拉起，
+ *     避免同一账号并发开两个浏览器会话互相抢登录态。
+ */
 function triggerDailyRun({ force = false } = {}) {
   if (process.env.HWCLOUD_AUTO_TASKS === '0') return false;
   const now = Date.now();
@@ -331,17 +342,21 @@ function triggerDailyRun({ force = false } = {}) {
   const dir = process.cwd();
   const logFile = `${dir}/logs/auto-daily-${ACCOUNT_ID}-${new Date().toISOString().slice(0, 10)}.log`;
   try {
-    const child = spawn("/bin/bash", ["scripts/daily-run.sh"], {
+    // 串行执行：先日任务再周任务。两个脚本都用 logs/grow-v2-<acc>.lock，
+    // 同时启动会有一个被 flock 直接跳过，所以必须串起来。
+    const child = spawn("/bin/bash", ["-c",
+      "bash scripts/daily-run.sh; bash scripts/weekly-run.sh",
+    ], {
       cwd: dir,
       detached: true,
       stdio: ["ignore", "ignore", "ignore"],
       env: { ...process.env, HWCLOUD_ACCOUNT: ACCOUNT_ID },
     });
     child.unref();
-    log(`🚀 已后台触发每日任务（daily-run.sh，账号 ${ACCOUNT_ID}，日志: ${logFile}）`);
+    log(`🚀 已后台触发每日+每周任务（账号 ${ACCOUNT_ID}，日志: ${logFile}）`);
     return true;
   } catch (e) {
-    log(`⚠️ 触发每日任务失败: ${String(e).slice(0, 80)}`);
+    log(`⚠️ 触发每日/每周任务失败: ${String(e).slice(0, 80)}`);
     return false;
   }
 }
@@ -397,7 +412,7 @@ async function runQrLogin() {
     } finally {
       releaseBrowserLock();
     }
-    // 扫码成功后：优先直接触发当日任务（daily-run.sh 幂等且末尾自带 points-snapshot 刷看板），
+    // 扫码成功后：优先直接触发当周+当日任务（两个脚本都幂等且末尾自带 points-snapshot 刷看板），
     // 避免和 refresh-points.sh 抢锁；仅当关闭自动任务时回落到只刷看板。
     if (r === true) {
       if (!triggerDailyRun({ force: true })) triggerPointsRefresh();
@@ -654,7 +669,7 @@ async function main() {
       message: "登录态有效",
       checkedAt: Date.now(),
     });
-    // 启动时登录态就有效也触发一次当日任务（5 小时节流，幂等安全）
+    // 启动时登录态就有效也触发一次当周+当日任务（5 小时节流，幂等安全）
     if (!once) triggerDailyRun();
   } else if (ok === null || ok === undefined) {
     // 网络抖动：不下失效结论，进入常驻循环按当前「未知」状态处理。
@@ -740,7 +755,7 @@ async function main() {
       ok = true;
       log("✅ 保活成功");
       writeStatus({ status: "valid", ok: true, message: "登录态有效（保活）", checkedAt: Date.now() });
-      // 扫码成功/保活成功后自动跑任务：daily-run 自带幂等（已到账会跳过），
+      // 扫码成功/保活成功后自动跑任务：daily/weekly 自带幂等（已到账会跳过），
       // 重复跑只是多几次「跳过」日志，不会重复发分。
       triggerDailyRun();
     }

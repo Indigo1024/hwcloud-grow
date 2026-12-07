@@ -185,6 +185,53 @@ async function fetchStarredFullNames(token) {
   return names;
 }
 
+/** 一次拉取当前用户 star 过的全部仓库（full_name 集合，统一小写便于比对） */
+export async function fetchStarredFullNamesPublic(accountId) {
+  const token = readToken(accountId || resolveAccountId(process.env.HWCLOUD_ACCOUNT));
+  if (!token) return null;
+  const names = new Set();
+  for (let pageNo = 1; pageNo <= 10; pageNo++) {
+    const r = await api(`/user/starred?per_page=100&page=${pageNo}`, { token });
+    if (!r.ok || !Array.isArray(r.json) || r.json.length === 0) break;
+    for (const x of r.json) if (x.full_name) names.add(String(x.full_name).toLowerCase());
+    if (r.json.length < 100) break;
+  }
+  return names;
+}
+
+/**
+ * 判断「本周 Agent Star +50」到底还有没有的做。
+ *
+ * 任务规则是 WEEKLY×1，但**上游库存有限**：官方只认 agent-best-practices 组织下仓库的
+ * 新 Star 动作，GitCode 又没有取消 Star 接口，所以组织仓库点完就真的做不了了，
+ * 只能等官方上新仓。用户的期望正是「有可点的就做，点完了就收手，不要当失败」。
+ *
+ * @returns {Promise<{state:'available'|'exhausted'|'unknown', targets:number, unstarred:string[], source?:string, detail?:string}>}
+ *   available = 还有未 Star 的上游仓库，可以去做
+ *   exhausted = 上游仓库已全部 Star，本周收手（不是失败）
+ *   unknown   = 查不到（凭证/网络问题），交给原逻辑保守处理
+ */
+export async function probeAgentStarAvailability(accountId) {
+  const acc = accountId || resolveAccountId(process.env.HWCLOUD_ACCOUNT);
+  const token = readToken(acc);
+  if (!token) return { state: "unknown", targets: 0, unstarred: [], detail: "无 GitCode 凭证" };
+
+  const { repos, source } = await resolveStarTargets(token);
+  const targets = Array.isArray(repos) ? repos : [];
+  if (!targets.length) return { state: "unknown", targets: 0, unstarred: [], detail: "未取到仓库列表" };
+
+  const starred = await fetchStarredFullNamesPublic(acc);
+  if (!starred) return { state: "unknown", targets: targets.length, unstarred: [], detail: "查询已 Star 列表失败" };
+
+  const unstarred = targets.filter((n) => !starred.has(`${OFFICE_ORG}/${n}`.toLowerCase()));
+  return {
+    state: unstarred.length ? "available" : "exhausted",
+    targets: targets.length,
+    unstarred,
+    source,
+  };
+}
+
 /** 该用户是否已 star 某仓库 */
 async function hasStarred(repo, token, starredSet) {
   const set = starredSet?.size ? starredSet : await fetchStarredFullNames(token);
@@ -279,7 +326,7 @@ export async function tryOfficeStar(_page, task, report) {
     //   · /user/starred 返回 32 个该组织仓库，**未 Star 的为 0**
     //   · GitCode **没有取消 Star 的接口**（DELETE/PUT/unstar 等 5 种实测全 405/404）
     //   · 在自己账号下新建仓库再 Star（探测仓）**不计分**——任务要求的是
-    //     "组织下的仓库"，gitcode_user_main/star-probe-* 不在组织命名空间内
+    //     "组织下的仓库"，<你的账号>/star-probe-* 不在组织命名空间内
     //   · 因此无法再产生"组织仓库的新 Star 动作"
     //
     // 注意与「提 Issue」的区别：Issue 靠**每周创建新对象**续命；
@@ -729,14 +776,19 @@ export async function hasWeeklyStarBonus(page) {
     // 本周起点：必须按**上海时区**算周一，不能用 getUTCDay()。
     // 用 UTC 算会在「北京时间周一凌晨 0~8 点」这段时间里把周一算成周日，
     // 导致周任务被重复执行或漏判（2026-11-11 发现）。
+    //
+    // 2026-12-07 再修：旧写法 `new Date("${todaySh}T00:00:00+08:00").getUTCDay()`
+    // 仍然错——那个 Date 的 UTC 时刻是**前一天 16:00**，getUTCDay() 取的是前一天，
+    // 于是北京周一 0~8 点算出来的 weekStart 是「上周一」（实测今天算成 11-30）。
+    // 正确做法是用上海日历日期构造「纯 UTC 日期」再取星期，避开时区换算。
     const fmt = new Intl.DateTimeFormat("en-CA", {
       timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
     });
     const todaySh = fmt.format(new Date()); // YYYY-MM-DD（上海）
-    const d0 = new Date(`${todaySh}T00:00:00+08:00`);
-    const wd = (d0.getUTCDay() + 6) % 7; // 周一=0
-    d0.setUTCDate(d0.getUTCDate() - wd);
-    const weekStart = d0.toISOString().slice(0, 10);
+    const [y, mo, da] = todaySh.split("-").map(Number);
+    const uwd = new Date(Date.UTC(y, mo - 1, da)).getUTCDay(); // 上海当天是周几
+    const back = (uwd + 6) % 7; // 周一=0
+    const weekStart = new Date(Date.UTC(y, mo - 1, da - back)).toISOString().slice(0, 10);
 
     return flow.some((r) => {
       const src = String(r.source || "");
