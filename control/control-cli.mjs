@@ -150,6 +150,7 @@ const DONE_HINTS = {
   "agent-issue": /Agent.*Issue/i,
   "cloudnative-issue": /云原生.*Issue/i,
   "harmony-practice": /实践一次鸿蒙|鸿蒙.*实践/,
+  "grape-star": /Grape/i,
   "lab-weekly": /实验/,
   gallery: /展览馆|作品/,
   "full-weekly": null,
@@ -159,13 +160,13 @@ const DONE_HINTS = {
 /**
  * 该任务在其周期内是否已完成（以官方积分明细实际到账为准）。
  * @param {string} key 任务键
- * @param {string} period 任务周期（daily/weekly/monthly/utility）
+ * @param {string} period 任务周期（daily/weekly/monthly/once/utility）
  * @param {string} acc 账号
  */
 function isDone(key, period, acc) {
   const hint = DONE_HINTS[key];
   if (!hint) return null;
-  const flows = flowsForPeriod(acc, period);
+  const flows = flowsForPeriod(acc, period === "once" ? "all" : period);
   return flows.some((f) => hint.test(f.source || "") && Number(f.points) > 0);
 }
 

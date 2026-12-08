@@ -177,8 +177,8 @@ export const TASKS = [
     period: "weekly",
     points: 100,
   },
-  {key:"grape-star",title:"Grape GitHub Star",desc:"人工完成；不提供自动执行",period:"once",points:50,manualOnly:true,script:[],timeoutMs:0},
-  {key:"ict-signup",title:"ICT大赛报名",desc:"人工完成；不提供自动执行",period:"once",points:350,manualOnly:true,script:[],timeoutMs:0},
+  {key:"grape-star",title:"Star 开源项目 Grape",desc:"一次性 +50 · 先在 Agent 实践中心绑定 GitHub，再给 grape-dev/grape 点 Star 并核验",period:"once",points:50,manualOnly:true,script:[],timeoutMs:0},
+  {key:"ict-signup",title:"ICT大赛报名",desc:"人工完成；涉及实名信息，不提供自动执行",period:"once",points:350,manualOnly:true,script:[],timeoutMs:0},
 ];
 
 /**

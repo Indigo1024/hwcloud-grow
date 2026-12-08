@@ -143,6 +143,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path.startswith("/api/harmony-status/"):
             acc = urllib.parse.unquote(path[len("/api/harmony-status/"):])
             return self._harmony_status(acc)
+        if path.startswith("/api/grape-status/"):
+            acc = urllib.parse.unquote(path[len("/api/grape-status/"):])
+            return self._grape_status(acc)
         if path == "/api/scan-log":
             # 读取扫码/守护日志：优先 scan-login-<acc>.log（面板「加账号」生成），
             # 若不存在或比常驻守护日志更旧，则自动回落读取对应 runner 的最新 login-daemon 日志。
@@ -552,6 +555,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._json(json.loads((p.stdout or "{}").strip()))
         except subprocess.TimeoutExpired:
             return self._json({"ok": False, "error": "查询绑定状态超时"}, 504)
+        except Exception as e:
+            return self._json({"ok": False, "error": str(e)[:150]}, 500)
+
+    def _grape_status(self, acc):
+        """纯 HTTP 查询 Grape Star（+50）任务完成态与 Agent 站 GitHub 绑定状态。"""
+        if acc not in ("main", "acct2"):
+            return self._json({"ok": False, "error": f"未知账号 {acc}"}, 400)
+        try:
+            p = subprocess.run(
+                [NODE, os.path.join(CONTROL_DIR, "grape-status.mjs"), acc],
+                capture_output=True, text=True, timeout=25, cwd=CONTROL_DIR,
+            )
+            return self._json(json.loads((p.stdout or "{}").strip()))
+        except subprocess.TimeoutExpired:
+            return self._json({"ok": False, "error": "查询 Grape 状态超时"}, 504)
         except Exception as e:
             return self._json({"ok": False, "error": str(e)[:150]}, 500)
 
