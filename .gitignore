@@ -3,12 +3,17 @@ node_modules/
 dist/
 build/
 
-# 运行时数据（积分历史、报告、日志）——含账号信息，不入库
+# 运行时数据（积分历史、报告、日志、状态）——含账号信息，不入库
 runner/data/
 runner/logs/
 runner/storage/
+runner2/data/
+runner2/logs/
+runner2/storage/
 storage/
 logs/
+state/
+panel-control.token
 
 # 调试/临时脚本：以 _ 开头的探查脚本，以及 probe*.mjs / ck.mjs
 runner/_*.mjs

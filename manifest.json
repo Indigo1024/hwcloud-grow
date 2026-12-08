@@ -1,6 +1,6 @@
 {
   "spec_version": "1.0.0",
-  "generated_at": "2026-12-07T11:00:00.000Z",
+  "generated_at": "2026-12-08T09:15:00.000Z",
   "portal": {
     "name": "华为云成长中心 · Agent 自动任务",
     "url": "<你的门户主机>/grow-portal/",
@@ -117,15 +117,15 @@
     {
       "task_id": "T_HARMONY_PRACTICE",
       "title": "每周实践一次鸿蒙案例",
-      "description": "每周实践一次鸿蒙案例",
+      "description": "通过鸿蒙实践中心免费体验版 DevSpace 创建实践项目并等待官方核验，不消耗核时",
       "points": 100,
       "recurrence": "weekly",
       "task_tag": "hm_weekly_case_experience",
-      "auto_run": false,
+      "auto_run": true,
       "max_completions": 1,
       "risk_level": "medium",
-      "entry_url": "https://grow.developer.huaweicloud.com/",
-      "manual_only": true
+      "entry_url": "https://harmonybp.developer.huaweicloud.com/cloud/version-select",
+      "manual_only": false
     },
     {
       "task_id": "T_GALLERY",

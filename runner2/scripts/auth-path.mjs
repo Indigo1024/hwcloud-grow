@@ -28,6 +28,7 @@ export function authPathsFor(accountId) {
     authFile: join(dir, "huaweicloud-auth.json"),
     sessionMetaFile: join(dir, "session-meta.json"),
     lockFile: join(dir, "huaweicloud-auth.json.lock"),
+    profileDir: join(dir, "chrome-profile"),
   };
 }
 

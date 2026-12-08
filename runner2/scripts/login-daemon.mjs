@@ -18,28 +18,38 @@
  *   node scripts/login-daemon.mjs              # 常驻
  *   node scripts/login-daemon.mjs --once       # 只做一次自检（供 cron 调用）
  */
-import { launchBrowser } from "./browser-utils.mjs";
+import { launchPersistentBrowser } from "./browser-utils.mjs";
 import { acquire, release } from "./browser-lock.mjs";
 import QRCode from "qrcode";
 import { existsSync, readFileSync, writeFileSync, chmodSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { GROW_URL } from "./auth-path.mjs";
-import { ensureStorageDir, saveAuthState, resolveAuthFile, gotoWithRetry, dataDir } from "./auth-utils.mjs";
+import { GROW_URL, authPathsFor } from "./auth-path.mjs";
+import { ensureStorageDir, saveAuthState, saveSessionMeta, resolveAuthFile, gotoWithRetry, dataDir } from "./auth-utils.mjs";
+import {
+  refreshSessionHttp,
+  AUTH_CAS_CONSOLE_URL,
+  AUTH_CAS_GROW_URL,
+  AUTH_CAS_DEVELOPER_URL,
+} from "./session-refresh.mjs";
 import { checkIdentity } from "./identity-guard.mjs";
 import { resolveAccountId, suffixFor } from "./accounts.mjs";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const PROJECT_ROOT = process.env.HWCLOUD_ROOT ? resolve(process.env.HWCLOUD_ROOT) : resolve(__dirname, "..", "..");
+const STATE_DIR = process.env.HWCLOUD_STATE_DIR || join(PROJECT_ROOT, "state");
+const KEEPALIVE_CONFIG_FILE = process.env.HWCLOUD_KEEPALIVE_CONFIG || join(STATE_DIR, "keepalive.json");
 
 // 多账号：两个守护进程各写各的二维码与状态文件，互不覆盖。
 // 主号沿用原文件名，新号带 -acct2 后缀。
 const ACCOUNT_ID = resolveAccountId();
 /**
- * 该账号的登录态文件。
- *
- * 踩坑记录：这里原来用 auth-path 导出的 AUTH_FILE，那是**默认账号**的固定路径，
- * 不随 HWCLOUD_ACCOUNT 变化。结果新号守护去读主号的登录态、判定「有效」，
- * 真扫码时又会把新号的 Cookie 写进主号文件、覆盖主号登录态。
- * 必须用 resolveAuthFile(ACCOUNT_ID) 按账号取。
+ * 该账号的登录态文件与持久化 Chrome Profile 目录。
+ * 必须按 ACCOUNT_ID 派生，避免多账号互相覆盖。
  */
 const AUTH_FILE = resolveAuthFile(ACCOUNT_ID);
+const PROFILE_DIR = authPathsFor(ACCOUNT_ID).profileDir;
 const QR_PNG_PATH = `${dataDir()}/${suffixFor(ACCOUNT_ID, "scan-qr", ".png")}`;
 const QR_STATUS_PATH = `${dataDir()}/${suffixFor(ACCOUNT_ID, "scan-status", ".json")}`;
 const LOGIN_URL = `https://auth.huaweicloud.com/authui/login?service=${encodeURIComponent(GROW_URL)}&locale=zh-cn`;
@@ -53,8 +63,46 @@ const QR_TTL_MS = Number(process.env.HWCLOUD_QR_TTL_MS || 110_000);
  * 未配置时只提示本机端口，避免把具体部署地址写进公开仓库。
  */
 const SCAN_PORTAL = process.env.HWCLOUD_SCAN_PORTAL || "http://127.0.0.1:6080/scan.html";
-/** 保活间隔：默认 6 小时。会话有效期较短，间隔过长会在两次检查之间被回收。 */
-const KEEPALIVE_MS = Number(process.env.HWCLOUD_KEEPALIVE_MS) || 6 * 3600 * 1000;
+
+/** 保活默认 20 分钟（卡在华为云 60 分钟默认空闲超时前），支持 state/keepalive.json 动态自定义 */
+const DEFAULT_KEEPALIVE_MIN = 20;
+const MIN_KEEPALIVE_MIN = 10;
+const MAX_KEEPALIVE_MIN = 180;
+/** 每经过多少轮纯 HTTP 保活后顺带跑一次无头浏览器控制台心跳（默认 3 轮 ≈ 60 分钟） */
+const BROWSER_HEARTBEAT_EVERY = Math.max(1, Number(process.env.HWCLOUD_BROWSER_HEARTBEAT_EVERY) || 3);
+
+function getKeepaliveMs() {
+  try {
+    if (existsSync(KEEPALIVE_CONFIG_FILE)) {
+      const j = JSON.parse(readFileSync(KEEPALIVE_CONFIG_FILE, "utf8"));
+      const mins = Number(j?.intervalMinutes);
+      if (Number.isFinite(mins) && mins >= MIN_KEEPALIVE_MIN && mins <= MAX_KEEPALIVE_MIN) {
+        return Math.round(mins) * 60 * 1000;
+      }
+    }
+  } catch {
+    /* 配置读取失败时回退到环境变量或默认值 */
+  }
+  const envMs = Number(process.env.HWCLOUD_KEEPALIVE_MS);
+  if (Number.isFinite(envMs) && envMs >= 60_000) return envMs;
+  return DEFAULT_KEEPALIVE_MIN * 60 * 1000;
+}
+
+/** 分片休眠：每 30 秒复读一次配置，面板修改间隔后无需重启守护即可热生效 */
+async function sleepKeepalive(getTargetMs) {
+  const start = Date.now();
+  let lastTarget = getTargetMs();
+  for (;;) {
+    const target = getTargetMs();
+    if (target !== lastTarget) {
+      log(`⏱ 保活间隔已热更新：${Math.round(lastTarget / 60000)} 分钟 → ${Math.round(target / 60000)} 分钟`);
+      lastTarget = target;
+    }
+    const remain = target - (Date.now() - start);
+    if (remain <= 0) return;
+    await new Promise((r) => setTimeout(r, Math.min(remain, 30_000)));
+  }
+}
 
 /**
  * 扫码成功后的首次复检间隔。
@@ -235,8 +283,73 @@ function writeStatus(patch) {
 }
 
 /** 用已保存登录态检查是否仍有效 */
-async function checkSession() {
-  if (!existsSync(AUTH_FILE)) {
+function hasExistingProfile(dir) {
+  return existsSync(join(dir, "Default")) || existsSync(join(dir, "Local State"));
+}
+
+async function seedCookiesIntoContext(ctx, authFile) {
+  if (!existsSync(authFile)) return false;
+  try {
+    const data = JSON.parse(readFileSync(authFile, "utf8"));
+    const list = (data?.cookies || []).filter((c) => c?.name && c?.domain);
+    if (!list.length) return false;
+    await ctx.addCookies(list);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 自动检测并点击登录后的「信任此浏览器/设备」弹窗（若出现在浏览器端） */
+async function tryClickTrustConfirm(page) {
+  try {
+    return await page.evaluate(() => {
+      const txt = (document.body?.innerText || "").trim();
+      if (!/信任此浏览器|信任此设备|信任该设备/.test(txt)) return { clicked: false };
+      // 若有勾选框先勾选
+      for (const cb of document.querySelectorAll('input[type="checkbox"]')) {
+        const lbl = cb.closest("label")?.innerText || cb.parentElement?.innerText || "";
+        if (/信任/.test(lbl) && !cb.checked) cb.click();
+      }
+      const btns = [...document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]')];
+      for (const el of btns) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const label = (el.innerText || el.value || "").trim();
+        if (/^(信任|确认信任|信任此浏览器|信任此设备|信任该设备|是|确定)$/.test(label)) {
+          el.click();
+          return { clicked: true, label };
+        }
+      }
+      return { clicked: false, sawPrompt: true };
+    });
+  } catch {
+    return { clicked: false };
+  }
+}
+
+/** 在同一浏览器上下文内顺带踩控制台与开发者中心 CAS，触发 IAM 官方活跃心跳并同步子站票据 */
+async function touchConsoleAndDeveloperCas(ctx, { consoleWaitMs = 5000 } = {}) {
+  const targets = [
+    { name: "控制台 CAS", url: AUTH_CAS_CONSOLE_URL, waitMs: consoleWaitMs },
+    { name: "开发者中心 CAS", url: AUTH_CAS_DEVELOPER_URL, waitMs: 2000 },
+  ];
+  for (const t of targets) {
+    let p = null;
+    try {
+      p = await ctx.newPage();
+      await p.goto(t.url, { waitUntil: "domcontentloaded", timeout: 25_000 });
+      if (t.waitMs > 0) await p.waitForTimeout(t.waitMs);
+    } catch (e) {
+      log(`  ⚠️ ${t.name} 续活跳过: ${String(e?.message || e).split("\n")[0].slice(0, 60)}`);
+    } finally {
+      if (p) await p.close().catch(() => {});
+    }
+  }
+}
+
+async function checkSession({ forceBrowserHeartbeat = false } = {}) {
+  if (!existsSync(AUTH_FILE) && !hasExistingProfile(PROFILE_DIR)) {
     return { ok: false, reason: "no-auth-file" };
   }
   if (!(await acquireBrowserLock("保活探测"))) {
@@ -245,7 +358,27 @@ async function checkSession() {
     return { ok: null, reason: "busy" };
   }
   try {
-    return await checkSessionInner();
+    // Layer 1：纯 HTTP 主动续期（authui/isLogin + 控制台/成长中心/开发者中心 CAS + /user/info）
+    if (existsSync(AUTH_FILE)) {
+      const hr = await refreshSessionHttp({ authFile: AUTH_FILE, accountId: ACCOUNT_ID, log });
+      if (hr.ok === true && hr.ssoAlive && !forceBrowserHeartbeat) {
+        log(`  [http-refresh] ✅ 纯 HTTP 续期成功（sso=${hr.ssoCode}, 捕获Set-Cookie=${hr.updatedCookies}）`);
+        return { ok: true, iamId: hr.iamId, via: "http", ssoCode: hr.ssoCode };
+      }
+      if (hr.ok === false && hr.identity) {
+        return hr;
+      }
+      if (hr.ok === null) {
+        return hr;
+      }
+      if (hr.ok === true && forceBrowserHeartbeat) {
+        log(`  [keepalive] 纯 HTTP 通过（sso=${hr.ssoCode}），本轮按周期顺带执行浏览器控制台心跳…`);
+      } else {
+        log(`  [keepalive] 纯 HTTP 未能完全续活（ok=${hr.ok}, sso=${hr.ssoCode ?? "-"}, reason=${hr.reason || "sso-not-201"}），转入持久化浏览器兜底…`);
+      }
+    }
+    // Layer 2：持久化 Chrome Profile 兜底续期 + 控制台真实活跃心跳
+    return await checkSessionBrowserInner();
   } finally {
     releaseBrowserLock();
   }
@@ -265,51 +398,80 @@ function releaseBrowserLock() {
 }
 let _holdingBrowserLock = false;
 
-async function checkSessionInner() {
-  const browser = await launchBrowser({ headless: true });
+async function checkSessionBrowserInner() {
+  const hadProfile = hasExistingProfile(PROFILE_DIR);
+  const ctx = await launchPersistentBrowser(PROFILE_DIR, { headless: true });
   try {
-    const ctx = await browser.newContext({
-      storageState: AUTH_FILE,
-      locale: "zh-CN",
-    });
-    const page = await ctx.newPage();
-    await page.goto(GROW_URL, {
+    let seeded = false;
+    if (!hadProfile && existsSync(AUTH_FILE)) {
+      seeded = await seedCookiesIntoContext(ctx, AUTH_FILE);
+    }
+    const page = ctx.pages()[0] || (await ctx.newPage());
+    // 先走成长中心 CAS 换票入口，让服务端校验 SSOTGC 并重置票据
+    await page.goto(AUTH_CAS_GROW_URL, {
       waitUntil: "domcontentloaded",
       timeout: 90000,
     });
-    const { probeGrowSession } = await import('./grow-session.mjs');
-    let result = { ok: null, reason: 'network-or-api-error' };
-    for (let i = 0; i < 3; i++) {
-      await page.waitForTimeout(3000);
-      result = await probeGrowSession(page);
-      if (result.ok === true) {
-        const idc = checkIdentity(ACCOUNT_ID, result.iamId);
-        if (!idc.ok) {
-          // 身份不对的会话绝不能续命/覆盖，否则「保活成功」会掩盖串号
-          log(`🚫 身份校验失败（${idc.reason}）：${idc.detail}`);
-          return { ok: false, reason: `identity-${idc.reason}`, identity: true };
+    const { probeGrowSession } = await import("./grow-session.mjs");
+
+    const probeLoops = async () => {
+      let res = { ok: null, reason: "network-or-api-error" };
+      for (let i = 0; i < 4; i++) {
+        await page.waitForTimeout(3000);
+        const curUrl = page.url();
+        if (/auth\.huaweicloud\.com|id[0-9]*\.cloud\.huawei\.com/i.test(curUrl)) {
+          if (i >= 1) return { ok: false, reason: "logged-out" };
+          continue;
         }
-        await saveAuthState(ctx, AUTH_FILE);
-        chmodSync(AUTH_FILE, 0o600);
-        return result;
+        res = await probeGrowSession(page);
+        if (res.ok === true) return res;
+        if (res.ok === null && /Execution context was destroyed/i.test(String(res.reason || ""))) {
+          continue;
+        }
+        if (res.ok === null) return res;
       }
-      // 只对明确未登录复核；权限或网络异常不能作废现有会话。
-      if (result.ok === null) return result;
+      if (/auth\.huaweicloud\.com|id[0-9]*\.cloud\.huawei\.com/i.test(page.url())) {
+        return { ok: false, reason: "logged-out" };
+      }
+      return res;
+    };
+
+    let result = await probeLoops();
+
+    // 若已有 Profile 落在登录页且尚未从 AUTH_FILE 预热，补注入一次再走 CAS
+    if (result.ok === false && !seeded && existsSync(AUTH_FILE) && page.url().includes("auth.huaweicloud.com")) {
+      seeded = await seedCookiesIntoContext(ctx, AUTH_FILE);
+      if (seeded) {
+        await page.goto(AUTH_CAS_GROW_URL, { waitUntil: "domcontentloaded", timeout: 60000 });
+        result = await probeLoops();
+      }
+    }
+
+    if (result.ok === true) {
+      const idc = checkIdentity(ACCOUNT_ID, result.iamId);
+      if (!idc.ok) {
+        // 身份不对的会话绝不能续命/覆盖，否则「保活成功」会掩盖串号
+        log(`🚫 身份校验失败（${idc.reason}）：${idc.detail}`);
+        return { ok: false, reason: `identity-${idc.reason}`, identity: true };
+      }
+      const ua = await page.evaluate(() => navigator.userAgent).catch(() => "");
+      // 顺带访问控制台与开发者中心 CAS，触发 IAM 官方活跃心跳重置 60 分钟倒计时
+      await touchConsoleAndDeveloperCas(ctx, { consoleWaitMs: 5000 });
+      await saveAuthState(ctx, AUTH_FILE);
+      chmodSync(AUTH_FILE, 0o600);
+      if (ua) saveSessionMeta({ user_agent: ua, refreshed_by: "keepalive-browser" }, ACCOUNT_ID);
+      return { ...result, via: "browser" };
     }
     return result;
   } catch (e) {
     // 关键（2026-11-04）：网络抖动 ≠ 登录失效。
-    // 本机 16 个 tun 接口轮换出口，page.goto 会偶发 ERR_NETWORK_CHANGED /
-    // ERR_TIMED_OUT / ERR_CONNECTION_RESET。之前这里把任何异常都当「失效」
-    // 返回，守护立刻作废有效登录态拉起扫码——用户一天被逼扫 4~5 次。
-    // 网络类错误必须按「会话未知」处理：本次保活视为未做，等下一轮再查。
     const msg = String(e?.message || e);
     if (/ERR_NETWORK_CHANGED|ERR_TIMED_OUT|ERR_CONNECTION_RESET|ERR_ABORTED|Timeout|timeout|net::/i.test(msg)) {
       return { ok: null, reason: `network-flap:${msg.split("\n")[0].slice(0, 80)}` };
     }
     return { ok: false, reason: String(e).slice(0, 120) };
   } finally {
-    await browser.close();
+    await ctx.close().catch(() => {});
   }
 }
 
@@ -353,7 +515,7 @@ function triggerDailyRun({ force = false } = {}) {
       env: { ...process.env, HWCLOUD_ACCOUNT: ACCOUNT_ID },
     });
     child.unref();
-    log(`🚀 已后台触发每日+每周任务（账号 ${ACCOUNT_ID}，日志: ${logFile}）`);
+    log(`🚀 已后台触发每日+每周任务（账号 ${ACCOUNT_ID}，详见 ${dir}/logs/daily-*.log 与 weekly-*.log）`);
     return true;
   } catch (e) {
     log(`⚠️ 触发每日/每周任务失败: ${String(e).slice(0, 80)}`);
@@ -434,12 +596,11 @@ async function runQrLoginInner() {
   // 保活最多被推迟 10 分钟——远好过被无限期挡住。
   const LOCK_HOLD_MAX_MS = Number(process.env.HWCLOUD_LOCK_HOLD_MAX_MS) || 10 * 60 * 1000;
   const lockDeadline = Date.now() + LOCK_HOLD_MAX_MS;
-  // 必须走 launchBrowser：它带 --disable-gpu。Xvfb 无 GPU，直接 chromium.launch
-  // 会走 GPU 渲染，实测有头启动 211s 才超时、页面加载 27s，扫码流程跑不完。
-  const browser = await launchBrowser({ headless: false });
+  // 使用持久化 Chrome Profile 执行扫码（保留 IndexedDB、浏览器指纹与信任设备状态），
+  // 且 launchPersistentBrowser 内置 --disable-gpu 适配 Xvfb。
+  const ctx = await launchPersistentBrowser(PROFILE_DIR, { headless: false });
   try {
-    const ctx = await browser.newContext({ locale: "zh-CN" });
-    const page = await ctx.newPage();
+    const page = ctx.pages()[0] || (await ctx.newPage());
     await page.goto(LOGIN_URL, { waitUntil: "domcontentloaded", timeout: 90000 }).catch((e) => {
       log(`⚠️ 打开登录页网络失败（${String(e?.message || e).split("\n")[0].slice(0, 80)}），继续生成二维码`);
     });
@@ -457,7 +618,7 @@ async function runQrLoginInner() {
           ok: false,
           message: "等待扫码超时（cron 单次自检已退出，常驻守护仍在等待）",
         });
-        await browser.close().catch(() => {});
+        await ctx.close().catch(() => {});
         return false;
       }
       round++;
@@ -554,6 +715,13 @@ async function runQrLoginInner() {
               log(`⚠️ redirect_url 换票网络失败（${String(e?.message || e).split("\n")[0].slice(0, 80)}），稍后复检`);
             });
             await page.waitForTimeout(4000);
+            const trust1 = await tryClickTrustConfirm(page);
+            if (trust1.clicked) {
+              log(`✅ 检测到「信任此浏览器/设备」弹窗，已自动点击：${trust1.label}`);
+              await page.waitForTimeout(2000);
+            } else if (trust1.sawPrompt) {
+              log("ℹ️ 检测到信任设备提示文案，但未命中可点击确认按钮");
+            }
           } else {
             log("⚠️ authorized 但未返回 redirect_url");
           }
@@ -561,6 +729,11 @@ async function runQrLoginInner() {
             log(`⚠️ 回成长中心网络失败（${String(e?.message || e).split("\n")[0].slice(0, 80)}），稍后复检`);
           });
           await page.waitForTimeout(4000);
+          const trust2 = await tryClickTrustConfirm(page);
+          if (trust2.clicked) {
+            log(`✅ 跳转后检测到「信任此浏览器/设备」弹窗，已自动点击：${trust2.label}`);
+            await page.waitForTimeout(2000);
+          }
           // 判定与保存顺序完全沿用 qr-login.mjs（已验证可用）：
           // 先 storageState 落盘，再翻页面文案判定，避免「判失败就不存」导致
           // 明明登录成功却丢登录态。
@@ -612,7 +785,12 @@ async function runQrLoginInner() {
               await page.waitForTimeout(3000);
               continue;
             }
+            const ua = await page.evaluate(() => navigator.userAgent).catch(() => "");
+            // 登录成功后顺带踩一遍控制台与开发者中心 CAS，确保初始 storageState 带齐各子站票据
+            await touchConsoleAndDeveloperCas(ctx, { consoleWaitMs: 4000 });
             await saveAuthState(ctx, AUTH_FILE);
+            chmodSync(AUTH_FILE, 0o600);
+            if (ua) saveSessionMeta({ user_agent: ua, refreshed_by: "qr-login" }, ACCOUNT_ID);
             registerAccountInIndex(ACCOUNT_ID);
             writeStatus({
               status: "done",
@@ -620,7 +798,7 @@ async function runQrLoginInner() {
               message: "登录成功",
               loginAt: Date.now(),
             });
-            log("✅ 登录成功，登录态已保存");
+            log("✅ 登录成功，持久化 Profile 与登录态已保存");
             return true;
           }
           if (loginProbe.ok === null) {
@@ -642,7 +820,7 @@ async function runQrLoginInner() {
       log(`第 ${round} 轮二维码超时未扫，自动换新`);
     }
   } finally {
-    await browser.close();
+    await ctx.close().catch(() => {});
   }
 }
 
@@ -693,12 +871,18 @@ async function main() {
   // 因此扫码后先做一次快速复检，确认票据真的稳住了，再进入长期间隔。
   let netFlapCount = 0;
   let busyCount = 0;
+  let httpOnlyRounds = 0;
+  log(`⏱ 当前保活间隔：${Math.round(getKeepaliveMs() / 60000)} 分钟（每 ${BROWSER_HEARTBEAT_EVERY} 轮顺带一次浏览器控制台心跳）`);
   for (;;) {
-    const waitMs = ok ? KEEPALIVE_MS : POST_LOGIN_RECHECK_MS;
-    await new Promise((r) => setTimeout(r, waitMs));
+    if (ok) {
+      await sleepKeepalive(getKeepaliveMs);
+    } else {
+      await new Promise((r) => setTimeout(r, POST_LOGIN_RECHECK_MS));
+    }
 
-    log(ok ? "定期保活检查…" : "扫码后快速复检…");
-    const r = await checkSession();
+    const forceBrowserHeartbeat = ok && httpOnlyRounds >= BROWSER_HEARTBEAT_EVERY - 1;
+    log(ok ? `定期保活检查（间隔 ${Math.round(getKeepaliveMs() / 60000)} 分钟）…` : "扫码后快速复检…");
+    const r = await checkSession({ forceBrowserHeartbeat });
     if (r.ok === false) {
       ok = false;
       busyCount = 0;
@@ -753,8 +937,11 @@ async function main() {
       netFlapCount = 0;
       busyCount = 0;
       ok = true;
-      log("✅ 保活成功");
-      writeStatus({ status: "valid", ok: true, message: "登录态有效（保活）", checkedAt: Date.now() });
+      if (r.via === "browser") httpOnlyRounds = 0;
+      else httpOnlyRounds++;
+      const viaLabel = r.via === "http" ? "纯HTTP续期" : "浏览器Profile续期";
+      log(`✅ 保活成功（${viaLabel}）`);
+      writeStatus({ status: "valid", ok: true, message: `登录态有效（${viaLabel}）`, checkedAt: Date.now() });
       // 扫码成功/保活成功后自动跑任务：daily/weekly 自带幂等（已到账会跳过），
       // 重复跑只是多几次「跳过」日志，不会重复发分。
       triggerDailyRun();

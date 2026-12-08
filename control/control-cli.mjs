@@ -15,6 +15,7 @@
  *   node control-cli.mjs schedule set <acc> <daily|weekly> <0|1>
  */
 import { readSchedule, setSchedule } from "./schedule.mjs";
+import { readKeepalive, setKeepalive } from "./keepalive.mjs";
 import { DEPLOYMENTS, TASKS, FULL_DAILY } from "./tasks.mjs";
 import { startTask, lastRun, tailRunLog, activeRun, history } from "./runner.mjs";
 import { existsSync, readFileSync } from "node:fs";
@@ -148,6 +149,7 @@ const DONE_HINTS = {
   "agent-star": /Agent.*Star|Star.*Agent/i,
   "agent-issue": /Agent.*Issue/i,
   "cloudnative-issue": /云原生.*Issue/i,
+  "harmony-practice": /实践一次鸿蒙|鸿蒙.*实践/,
   "lab-weekly": /实验/,
   gallery: /展览馆|作品/,
   "full-weekly": null,
@@ -193,7 +195,7 @@ function stateCmd() {
       schedule: schedule[acc],
     };
   }
-  out({ ok: true, at: new Date().toISOString(), accounts });
+  out({ ok: true, at: new Date().toISOString(), accounts, keepalive: readKeepalive() });
 }
 
 function tasksCmd(acc) {
@@ -240,12 +242,21 @@ function scheduleCmd() {
   out({ ok: true, schedule: readSchedule() });
 }
 
+function keepaliveCmd() {
+  const [sub, val] = args;
+  if (sub === "set") {
+    return out(setKeepalive(val));
+  }
+  out({ ok: true, keepalive: readKeepalive() });
+}
+
 switch (cmd) {
   case "state": stateCmd(); break;
   case "tasks": tasksCmd(args[0]); break;
   case "log": logCmd(args[0]); break;
   case "start": startCmd(args[0], args[1]); break;
   case "schedule": scheduleCmd(); break;
+  case "keepalive": keepaliveCmd(); break;
   default:
     out({ ok: false, error: `未知命令 ${cmd}` });
     process.exit(2);

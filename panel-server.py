@@ -192,6 +192,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._json({"ok": True, "files": out})
         if path == "/api/schedule":
             return self._cli(["schedule", "get"])
+        if path == "/api/keepalive":
+            return self._cli(["keepalive", "get"])
         if path == "/api/gitcode/status":
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             acc = (qs.get("acc") or ["main"])[0]
@@ -258,6 +260,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if not acc or not field:
                 return self._json({"ok": False, "error": "缺少 acc 或 field"}, 400)
             return self._cli(["schedule", "set", str(acc), str(field), "1" if value else "0"])
+        if path == "/api/keepalive":
+            mins = body.get("intervalMinutes")
+            if mins is None:
+                mins = body.get("minutes")
+            if mins is None:
+                return self._json({"ok": False, "error": "缺少 intervalMinutes"}, 400)
+            return self._cli(["keepalive", "set", str(mins)])
         return self._json({"ok": False, "error": "未知接口"}, 404)
 
     # ---------- 具体实现 ----------

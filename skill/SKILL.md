@@ -69,10 +69,10 @@ bash control/gitcode-token-set.sh main <GitCode_PAT>
 # 每日全套：签到 + AI DevSpace + 鸿蒙浏览 + 鸿蒙 Star + AI 云原生实践；每月 1~3 日顺带尝试展览馆
 bash runner/scripts/daily-run.sh
 
-# 每周全套：Agent 仓 Star + Agent 提 Issue + AI 云原生提 Issue
+# 每周全套：Agent 仓 Star + Agent 提 Issue + AI 云原生提 Issue + 鸿蒙云端编译实践
 bash runner/scripts/weekly-run.sh
 
-# 单独补跑某一项（在 runner/ 目录下）
+# 单独补跑某一项，在 runner/ 目录下执行
 cd runner
 node scripts/grow-v2-run.mjs checkin
 node scripts/grow-v2-run.mjs devspace
@@ -82,6 +82,7 @@ node scripts/grow-v2-run.mjs cloudnative-daily
 node scripts/grow-v2-run.mjs agent-star
 node scripts/grow-v2-run.mjs agent-issue
 node scripts/grow-v2-run.mjs cloudnative-issue
+node scripts/grow-v2-run.mjs harmony-practice
 node scripts/grow-v2-run.mjs gallery
 ```
 
@@ -106,7 +107,7 @@ bash runner/scripts/refresh-points.sh
 | 每周 | `agent-issue` | 给 Agent 实践中心仓提 Issue | 60 | 自动，需 GitCode PAT |
 | 每周 | `cloudnative-issue` | 给 AI 云原生实践中心提 Issue | 60 | 自动，需 GitCode PAT 并在云原生站单独授权绑定 |
 | 每月 | `gallery` | 展览馆发布作品 | 200 | 自动（每月 1~3 日窗口），需配置作品仓和 AK/SK |
-| 每周 | `harmony-practice` | 鸿蒙案例云端编译实践 | 100 | 人工任务，禁止自动触发 |
+| 每周 | `harmony-practice` | 鸿蒙案例云端编译实践 | 100 | 自动，走免费「体验版」DevSpace 创建实践项目并核验到账，不消耗核时 |
 | 一次性 | `grape-star` | GitHub Grape Star | 50 | 人工任务，禁止自动触发 |
 | 一次性 | `ict-signup` | ICT 创新赛报名 | 350 | 人工任务，禁止自动触发 |
 
@@ -114,5 +115,5 @@ bash runner/scripts/refresh-points.sh
 
 - 不要替用户点击实名认证、付费/核时确认弹窗，以及「临时凭据自动配置」之外的任何授权同意框。
   「临时凭据自动配置」是把本人临时 AK/SK 注入自己的 AI 开发者空间沙箱（不落第三方），已获本人授权，可自动同意；可用 `HWCLOUD_DEVSPACE_AUTO_AGREE_TEMP_CRED=0` 关闭。
-- `manual_only: true` 的任务（鸿蒙编译实践、Grape Star、ICT 报名）不要尝试自动绕过或上报。
+- `manual_only: true` 的任务（Grape Star、ICT 报名）不要尝试自动绕过或上报。
 - 不要在命令输出或日志里回显 Cookie、AK/SK 或 GitCode PAT 原文。

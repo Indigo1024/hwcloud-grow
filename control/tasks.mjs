@@ -116,7 +116,7 @@ export const TASKS = [
   {
     key: "full-weekly",
     title: "完整每周流程",
-    desc: "一键跑完本周全部自动周任务（Agent Star 视库存 + Agent Issue + AI 云原生 Issue）",
+    desc: "一键跑完本周全部自动周任务（Agent Star 视库存 + Agent Issue + AI 云原生 Issue + 鸿蒙云端实践）",
     script: ["bash", "scripts/weekly-run.sh"],
     timeoutMs: 1800000,
     period: "weekly",
@@ -168,7 +168,15 @@ export const TASKS = [
     period: "utility",
     points: 0,
   },
-  {key:"harmony-practice",title:"每周鸿蒙编译实践",desc:"人工完成；不提供自动执行",period:"weekly",points:100,manualOnly:true,script:[],timeoutMs:0},
+  {
+    key: "harmony-practice",
+    title: "鸿蒙云端编译实践",
+    desc: "进入免费体验版 DevSpace 创建鸿蒙实践项目并核验到账，每周 +100（不消耗核时）",
+    script: ["node", "scripts/grow-v2-run.mjs", "harmony-practice"],
+    timeoutMs: 600000,
+    period: "weekly",
+    points: 100,
+  },
   {key:"grape-star",title:"Grape GitHub Star",desc:"人工完成；不提供自动执行",period:"once",points:50,manualOnly:true,script:[],timeoutMs:0},
   {key:"ict-signup",title:"ICT大赛报名",desc:"人工完成；不提供自动执行",period:"once",points:350,manualOnly:true,script:[],timeoutMs:0},
 ];

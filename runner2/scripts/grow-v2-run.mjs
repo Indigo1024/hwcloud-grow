@@ -14,13 +14,13 @@ async function runAction(bin, args) {
   });
 }
 const period=process.argv[2]||'daily';
-const actions={checkin:null,devspace:['node','scripts/devspace-py-style.mjs'],'harmony-view':['node','harmony-daily.mjs','--view-only'],'harmony-star':['node','harmony-daily.mjs'],'agent-star':['node','scripts/agent-run.mjs','--headless','--task=T_AI_OFFICE_STAR'],'agent-issue':['node','scripts/agent-run.mjs','--headless','--task=T_AI_OFFICE_ISSUE'],'cloudnative-daily':['node','scripts/cloudnative-daily.mjs'],'cloudnative-issue':['node','scripts/cloudnative-issue.mjs'],gallery:['bash','scripts/gallery-daily.sh']};
-const tags={checkin:'daily_login',devspace:'ai_devspace_try','harmony-view':'hm_daily_case_view','harmony-star':'hm_star_case_repo','agent-star':'star_practice_repo','agent-issue':'issue_feedback_practice_repo','cloudnative-daily':'ai_native_daily_case','cloudnative-issue':'ai_native_weekly_issue',gallery:'publish_work_gallery'};
-const groups={daily:['checkin','devspace','harmony-view','harmony-star','cloudnative-daily'],weekly:['agent-star','agent-issue','cloudnative-issue'],monthly:['gallery']};
+const actions={checkin:null,devspace:['node','scripts/devspace-py-style.mjs'],'harmony-view':['node','harmony-daily.mjs','--view-only'],'harmony-star':['node','harmony-daily.mjs'],'agent-star':['node','scripts/agent-run.mjs','--headless','--task=T_AI_OFFICE_STAR'],'agent-issue':['node','scripts/agent-run.mjs','--headless','--task=T_AI_OFFICE_ISSUE'],'cloudnative-daily':['node','scripts/cloudnative-daily.mjs'],'cloudnative-issue':['node','scripts/cloudnative-issue.mjs'],'harmony-practice':['node','scripts/harmony-cloud-practice.mjs'],gallery:['bash','scripts/gallery-daily.sh']};
+const tags={checkin:'daily_login',devspace:'ai_devspace_try','harmony-view':'hm_daily_case_view','harmony-star':'hm_star_case_repo','agent-star':'star_practice_repo','agent-issue':'issue_feedback_practice_repo','cloudnative-daily':'ai_native_daily_case','cloudnative-issue':'ai_native_weekly_issue','harmony-practice':'hm_weekly_case_experience',gallery:'publish_work_gallery'};
+const groups={daily:['checkin','devspace','harmony-view','harmony-star','cloudnative-daily'],weekly:['agent-star','agent-issue','cloudnative-issue','harmony-practice'],monthly:['gallery']};
 // 每个任务对应的积分流水关键词与分值：官方任务状态常延迟几分钟才置 isFinish，
 // 只看 isFinish 会把「实际已入账」判成失败（历史上几乎每天都显示失败(2)）。
 // 所以状态未更新时，再用流水做一次终审。
-const bonusOf={checkin:{kw:'签到',pts:10},devspace:{kw:'DevSpace',pts:30},'harmony-view':{kw:'浏览',pts:10},'harmony-star':{kw:'Star一个鸿蒙',pts:30},'agent-star':{kw:'Star一个Agent',pts:50},'agent-issue':{kw:'Agent',pts:60},'cloudnative-daily':{kw:'云原生',pts:30},'cloudnative-issue':{kw:'云原生',pts:60},gallery:{kw:'展览馆',pts:200}};
+const bonusOf={checkin:{kw:'签到',pts:10},devspace:{kw:'DevSpace',pts:30},'harmony-view':{kw:'浏览',pts:10},'harmony-star':{kw:'Star一个鸿蒙',pts:30},'agent-star':{kw:'Star一个Agent',pts:50},'agent-issue':{kw:'Agent',pts:60},'cloudnative-daily':{kw:'云原生',pts:30},'cloudnative-issue':{kw:'云原生',pts:60},'harmony-practice':{kw:'鸿蒙',pts:100},gallery:{kw:'展览馆',pts:200}};
 const keys=groups[period]||[period];
 const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
 let ctx, api;
@@ -47,7 +47,7 @@ async function paidByFlow(key){
   const uwd=new Date(Date.UTC(wy,wm-1,wd)).getUTCDay();
   const ws=new Date(Date.UTC(wy,wm-1,wd-((uwd+6)%7))).toISOString().slice(0,10);
   const month=day.slice(0,7);
-  const weeklyKeys=new Set(['agent-star','agent-issue','cloudnative-issue']);
+  const weeklyKeys=new Set(['agent-star','agent-issue','cloudnative-issue','harmony-practice']);
   const inWindow=(d)=>weeklyKeys.has(key)?d>=ws:(key==='gallery'?d.startsWith(month):d===day);
   return flows.some(f=>{
     const d=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date(f.time));

@@ -192,14 +192,24 @@
   @keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
 
   .sw{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--txt2);cursor:pointer;
-      user-select:none;white-space:nowrap;padding:5px 10px;border-radius:999px;
-      background:var(--card2);border:1px solid var(--line)}
+      user-select:none;white-space:nowrap;padding:0 12px;height:34px;border-radius:999px;
+      background:var(--card2);border:1px solid var(--line);transition:.16s}
+  .sw:hover{border-color:var(--line2)}
   .sw input{display:none}
-  .sw .track{width:36px;height:20px;border-radius:20px;background:#33405e;position:relative;transition:.2s;flex:0 0 auto}
-  .sw .track::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;
+  .sw .track{width:34px;height:19px;border-radius:20px;background:#33405e;position:relative;transition:.2s;flex:0 0 auto}
+  .sw .track::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;
                     background:#8b98b8;transition:.2s}
   .sw input:checked + .track{background:rgba(46,204,113,.35)}
-  .sw input:checked + .track::after{left:18px;background:var(--ok)}
+  .sw input:checked + .track::after{left:17px;background:var(--ok)}
+  .ka-ctl{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--txt2);
+          padding:0 10px 0 12px;min-height:34px;border-radius:999px;background:var(--card2);
+          border:1px solid var(--line);flex-wrap:wrap}
+  .ka-ctl .ka-lbl{white-space:nowrap}
+  .ka-ctl .ka-inputs{display:inline-flex;align-items:center;gap:6px}
+  .ka-ctl select,.ka-ctl input{background:#0d1426;border:1px solid var(--line2);color:var(--txt);
+          border-radius:7px;padding:0 7px;font:inherit;font-size:12px;height:24px}
+  .ka-ctl input{width:56px;text-align:center}
+  .ka-ctl .ka-save{padding:0 9px;font-size:11.5px;min-height:24px;height:24px;border-radius:7px}
 
   /* 华为云登录入口行 */
   .loginrow{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
@@ -221,40 +231,49 @@
   .btn.warn:hover{filter:brightness(1.08)}
 
   /* 任务按钮网格 */
-  .tgroups{display:flex;flex-direction:column;gap:18px}
+  .tgroups{display:flex;flex-direction:column;gap:16px}
+  .tgroup-row{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
   .tgroup-h{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;
             color:var(--dim);margin-bottom:10px;letter-spacing:.4px}
   .tgroup-h::after{content:"";flex:1;height:1px;background:var(--line)}
   .tgroup-h span{background:var(--card2);color:var(--txt2);border-radius:20px;
                  padding:1px 8px;font-size:11px;font-weight:600}
   .tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(204px,1fr));gap:10px}
-  .tbtn{position:relative;text-align:left;padding:28px 13px 12px;border-radius:11px;
+  .tgrid.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tgrid.cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .tgrid.cols-5{grid-template-columns:repeat(5,minmax(0,1fr))}
+  .tgrid.cols-1{grid-template-columns:1fr}
+  .tbtn{position:relative;text-align:left;padding:12px 13px;border-radius:11px;
         border:1px solid var(--line);background:var(--card2);color:var(--txt);
-        font:inherit;font-size:13px;cursor:pointer;transition:.18s;min-height:82px;
-        display:flex;flex-direction:column;justify-content:flex-start}
+        font:inherit;font-size:13px;cursor:pointer;transition:.18s;min-height:76px;
+        display:flex;flex-direction:column;justify-content:flex-start;gap:6px}
   .tbtn:hover{border-color:var(--acc);background:var(--card3);transform:translateY(-1px)}
-  .tbtn:disabled{opacity:.48;cursor:not-allowed;transform:none}
-  .tbtn .tt{font-weight:600;display:block;margin-bottom:4px;line-height:1.35;padding-right:2px}
+  .tbtn:disabled{opacity:.52;cursor:not-allowed;transform:none}
+  .tbtn .thead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;width:100%}
+  .tbtn .tt{font-weight:600;display:block;line-height:1.35;min-width:0}
   .tbtn .td{color:var(--dim);font-size:11.5px;line-height:1.48;display:block}
-  .tbtn .badge{position:absolute;top:9px;right:10px;font-size:10.5px;padding:2px 8px;
+  .tbtn .badge{flex:0 0 auto;font-size:10.5px;padding:2px 8px;
                border-radius:20px;white-space:nowrap;line-height:1.4;font-weight:600}
   .tbtn .badge.pt{background:rgba(76,141,255,.16);color:#97bcff}
   .tbtn .badge.daily{background:rgba(46,204,113,.18);color:var(--ok)}
   .tbtn .badge.weekly{background:rgba(76,141,255,.18);color:#8fb4ff}
   .tbtn .badge.monthly{background:rgba(255,159,64,.18);color:#ffbe7d}
-  .tbtn.full{grid-column:1/-1;padding-top:14px;min-height:68px;
+  .tbtn .badge.manual{background:rgba(139,152,184,.16);color:var(--dim)}
+  .tbtn.full{min-height:68px;
              background:linear-gradient(135deg,rgba(76,141,255,.16),rgba(124,92,255,.12));
              border-color:rgba(76,141,255,.45)}
-  .tbtn.full .tt{font-size:14.5px}
+  .tbtn.full.p-weekly{background:linear-gradient(135deg,rgba(124,92,255,.16),rgba(76,141,255,.11));
+                      border-color:rgba(124,92,255,.45)}
+  .tbtn.full .tt{font-size:14px}
   .tbtn.p-daily.done{background:rgba(46,204,113,.10);border-color:rgba(46,204,113,.52)}
   .tbtn.p-daily.done .tt{color:#7ee2a8}
   .tbtn.p-weekly.done{background:rgba(76,141,255,.11);border-color:rgba(76,141,255,.58)}
   .tbtn.p-weekly.done .tt{color:#97bcff}
   .tbtn.p-monthly.done{background:rgba(255,159,64,.11);border-color:rgba(255,159,64,.58)}
   .tbtn.p-monthly.done .tt{color:#ffbe7d}
-  .tbtn.p-daily:not(.done){border-left:3px solid rgba(46,204,113,.55)}
-  .tbtn.p-weekly:not(.done){border-left:3px solid rgba(76,141,255,.55)}
-  .tbtn.p-monthly:not(.done){border-left:3px solid rgba(255,159,64,.55)}
+  .tbtn.p-daily:not(.done):not(.full){border-left:3px solid rgba(46,204,113,.55)}
+  .tbtn.p-weekly:not(.done):not(.full){border-left:3px solid rgba(76,141,255,.55)}
+  .tbtn.p-monthly:not(.done):not(.full){border-left:3px solid rgba(255,159,64,.55)}
 
   /* ---- 运行历史与实时日志 ---- */
   .hst{color:var(--dim);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -300,38 +319,56 @@
                 padding:7px 11px;border-radius:8px;font:inherit;font-size:13px;min-width:200px;flex:1}
 
   /* ---- 响应式断点：平板与手机 ---- */
+  @media(max-width:1020px){
+    .tgrid.cols-5{grid-template-columns:repeat(3,minmax(0,1fr))}
+    .tgrid.cols-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
   @media(max-width:940px){
     .bind-grid{grid-template-columns:1fr}
     .split-grid{grid-template-columns:1fr}
   }
   @media(max-width:720px){
     body{padding:16px 14px 36px}
-    .topbar{align-items:flex-start;gap:12px;margin-bottom:14px}
-    h1{font-size:18.5px}
+    .topbar{align-items:flex-start;gap:10px;margin-bottom:14px}
+    h1{font-size:18px}
     .links{width:100%}
-    .links a{flex:1;justify-content:center;padding:8px 10px;font-size:12.5px}
+    .links a{flex:1;justify-content:center;padding:7px 8px;font-size:12px}
     .kpi-grid{grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
     .kpi-grid .card:first-child{grid-column:1/-1}
-    .meta-grid{grid-template-columns:1fr;gap:10px;margin-bottom:16px}
-    .card{padding:15px 15px;border-radius:13px}
-    .big{font-size:30px}
+    .meta-grid{grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
+    .card{padding:14px 14px;border-radius:13px}
+    .big{font-size:28px}
     .delta{font-size:22px}
     .accbar{gap:8px;margin-bottom:14px}
-    .accbtn{min-width:0;flex:1 1 calc(50% - 4px);padding:11px 12px}
-    .accbtn.addacc{flex:1 1 100%;min-width:0}
+    .accbtn{min-width:0;flex:1 1 calc(50% - 4px);padding:10px 11px;gap:9px}
+    .accbtn .av{width:30px;height:30px;font-size:13px;border-radius:8px}
+    .accbtn .nm{font-size:12.5px}
+    .accbtn .sc{font-size:11px}
+    .accbtn .st{font-size:10.5px;padding:2px 6px}
+    .accbtn.addacc{flex:1 1 100%;min-width:0;padding:9px 12px}
     .ctlhead{flex-direction:column;align-items:stretch;gap:10px}
-    .ctl-switches{justify-content:flex-start}
+    .ctl-switches{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%}
+    .ctl-switches .sw{width:100%;justify-content:space-between;padding:0 12px;height:36px;border-radius:10px}
+    .ctl-switches .ka-ctl{grid-column:1/-1;width:100%;justify-content:space-between;padding:5px 12px;min-height:36px;border-radius:10px}
     .loginrow{flex-direction:column;align-items:stretch}
     .loginrow .btn{width:100%}
     .patbar{flex-direction:column;align-items:stretch}
     .patbar .btn{width:100%}
-    .tgrid{grid-template-columns:repeat(2,1fr);gap:8px}
-    .tbtn{padding:26px 11px 11px;min-height:76px}
+    .tgroup-row{grid-template-columns:1fr;gap:14px}
+    .tgrid,.tgrid.cols-5,.tgrid.cols-4,.tgrid.cols-2{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    .tgrid.cols-quick{grid-template-columns:1fr;gap:8px}
+    .tbtn{padding:11px 11px;min-height:74px;gap:5px}
+    .tbtn .tt{font-size:12.5px}
+    .tbtn .td{font-size:11px;line-height:1.42}
+    .tbtn .badge{font-size:10px;padding:1px 6px}
   }
   @media(max-width:520px){
     body{padding:14px 12px 32px}
-    .accbtn{flex:1 1 100%}
-    .tgrid{grid-template-columns:1fr}
+    .meta-grid{grid-template-columns:1fr}
+    .accbtn{flex:1 1 calc(50% - 4px)}
+    .accbtn .av{display:none}
+    .accbtn.addacc .av{display:grid;width:24px;height:24px;font-size:14px}
+    .tbtn.full{min-height:60px}
     .bars{gap:4px}
     .bar-col{flex:0 0 42px;min-width:42px;gap:4px}
     .bar-col .btrack{height:94px}
@@ -413,6 +450,20 @@
       <label class="sw" title="关闭后 cron 不再自动跑该账号的每周流程">
         <input type="checkbox" id="swWeekly"><span class="track"></span>每周定时
       </label>
+      <div class="ka-ctl" title="登录守护主动续期频率，默认 20 分钟，修改后 30 秒内热生效">
+        <span class="ka-lbl">保活间隔</span>
+        <span class="ka-inputs">
+          <select id="kaPreset" aria-label="保活间隔预设">
+            <option value="15">15 分</option>
+            <option value="20" selected>20 分</option>
+            <option value="30">30 分</option>
+            <option value="60">60 分</option>
+            <option value="custom">自定义</option>
+          </select>
+          <input id="kaCustom" type="number" min="10" max="180" step="1" placeholder="10-180" style="display:none" aria-label="自定义保活分钟数">
+          <button class="btn sm ka-save" id="kaSave" style="display:none">保存</button>
+        </span>
+      </div>
     </div>
   </div>
 
@@ -900,6 +951,7 @@ function initControl() {
   $("swDaily").onchange = (e) => setSwitch("daily", e.target.checked);
   $("swWeekly").onchange = (e) => setSwitch("weekly", e.target.checked);
   $("hmBtn").onclick = harmonyBind;
+  initKeepaliveControl();
 
   refreshControl();
   if (ctlTimer) clearInterval(ctlTimer);
@@ -925,6 +977,80 @@ async function setSwitch(field, value) {
     alert("切换失败：" + (r.j?.error || r.status));
   }
   refreshControl();
+}
+
+let kaEditing = false;
+let kaLastMinutes = null;
+
+function syncKeepaliveUi(ka) {
+  if (!ka || kaEditing) return;
+  const mins = Number(ka.intervalMinutes);
+  if (!Number.isFinite(mins)) return;
+  if (kaLastMinutes === mins) return;
+  kaLastMinutes = mins;
+  const sel = $("kaPreset"), inp = $("kaCustom"), btn = $("kaSave");
+  if (!sel || !inp || !btn) return;
+  const presets = ["15", "20", "30", "60"];
+  if (presets.includes(String(mins))) {
+    sel.value = String(mins);
+    inp.style.display = "none";
+    btn.style.display = "none";
+  } else {
+    sel.value = "custom";
+    inp.value = String(mins);
+    inp.style.display = "";
+    btn.style.display = "";
+  }
+}
+
+async function saveKeepaliveMinutes(mins) {
+  const n = Math.round(Number(mins));
+  if (!Number.isFinite(n) || n < 10 || n > 180) {
+    alert("保活间隔需在 10 到 180 分钟之间");
+    return;
+  }
+  const r = await api("/api/keepalive", {
+    method: "POST",
+    body: JSON.stringify({ intervalMinutes: n }),
+  });
+  if (r.status === 401) {
+    $("tokbar").classList.add("show");
+    alert("需要控制令牌，请先在上方填入并保存");
+    kaLastMinutes = null;
+    refreshControl();
+    return;
+  }
+  if (!r.j?.ok) {
+    alert("保存保活间隔失败：" + (r.j?.error || r.status));
+    kaLastMinutes = null;
+    refreshControl();
+    return;
+  }
+  kaEditing = false;
+  kaLastMinutes = null;
+  syncKeepaliveUi(r.j.keepalive);
+}
+
+function initKeepaliveControl() {
+  const sel = $("kaPreset"), inp = $("kaCustom"), btn = $("kaSave");
+  if (!sel || !inp || !btn) return;
+  sel.onchange = () => {
+    if (sel.value === "custom") {
+      kaEditing = true;
+      inp.style.display = "";
+      btn.style.display = "";
+      if (!inp.value) inp.value = String(kaLastMinutes || 20);
+      inp.focus();
+    } else {
+      kaEditing = false;
+      inp.style.display = "none";
+      btn.style.display = "none";
+      saveKeepaliveMinutes(sel.value);
+    }
+  };
+  inp.onfocus = () => { kaEditing = true; };
+  inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); saveKeepaliveMinutes(inp.value); } };
+  btn.onclick = () => saveKeepaliveMinutes(inp.value);
 }
 
 async function refreshControl() {
@@ -955,6 +1081,7 @@ async function refreshControl() {
   if (st.j?.ok) {
     serverAuthed = st.j.authed !== false;
     if (!serverAuthed && !tok()) $("tokbar").classList.add("show");
+    if (st.j.keepalive) syncKeepaliveUi(st.j.keepalive);
     const s = st.j.accounts?.[current];
     if (s) {
       const pill = $("runPill"), det = $("runDetail");
@@ -987,38 +1114,51 @@ async function refreshControl() {
   if (tk.j?.ok) {
     const running = st.j?.accounts?.[current]?.running;
     const tasks = tk.j.tasks || [];
-    const full = tasks.find((t) => t.full);
-    const GROUP = [
-      ["daily", "每日任务"],
-      ["weekly", "每周任务"],
-      ["monthly", "每月任务"],
-      ["utility", "工具"],
-    ];
+    const isQuick = (t) => Boolean(t.full || t.key === "full-weekly");
+    const quickItems = tasks.filter(isQuick);
+    const dailyItems = tasks.filter((t) => !isQuick(t) && t.period === "daily");
+    const weeklyItems = tasks.filter((t) => !isQuick(t) && t.period === "weekly");
+    const monthlyItems = tasks.filter((t) => !isQuick(t) && t.period === "monthly");
+    const utilItems = tasks.filter((t) => !isQuick(t) && t.period === "utility");
+    const known = new Set(["daily", "weekly", "monthly", "utility"]);
+    const manualItems = tasks.filter((t) => !isQuick(t) && !known.has(t.period));
+
     const btnHtml = (t) => {
+      const quick = isQuick(t);
       const done = t.done === true;
       const periodCls = t.period === "daily" ? "daily" : t.period === "weekly" ? "weekly" : t.period === "monthly" ? "monthly" : "";
-      const badge = t.full ? "" :
+      const badge = quick ? `<span class="badge ${periodCls || "pt"}">一键</span>` :
+        t.manualOnly ? `<span class="badge manual">仅人工</span>` :
         done ? `<span class="badge ${periodCls}">已完成</span>` :
         t.points ? `<span class="badge pt">+${t.points}</span>` : "";
-      const cls = `tbtn${t.full ? " full" : ""}${done ? " done" : ""}${periodCls ? " p-" + periodCls : ""}`;
+      const cls = `tbtn${quick ? " full" : ""}${done ? " done" : ""}${periodCls ? " p-" + periodCls : ""}`;
       return `<button class="${cls}" data-key="${esc(t.key)}"${running || t.manualOnly ? " disabled" : ""}>
-        ${badge}<span class="tt">${esc(t.title)}</span><span class="td">${esc(t.desc)}</span></button>`;
+        <div class="thead"><span class="tt">${esc(t.title)}</span>${badge}</div>
+        <span class="td">${esc(t.desc)}</span></button>`;
     };
-    let html = full ? `<div class="tgrid">${btnHtml(full)}</div>` : "";
-    for (const [key, label] of GROUP) {
-      const items = tasks.filter((t) => !t.full && t.period === key);
-      if (!items.length) continue;
-      html += `<div class="tgroup">
-        <div class="tgroup-h">${label}<span>${items.length}</span></div>
-        <div class="tgrid">${items.map(btnHtml).join("")}</div>
+
+    const groupHtml = (label, items, gridCls = "") => items.length ? `<div class="tgroup">
+      <div class="tgroup-h">${label}<span>${items.length}</span></div>
+      <div class="tgrid${gridCls ? " " + gridCls : ""}">${items.map(btnHtml).join("")}</div>
+    </div>` : "";
+
+    let html = "";
+    if (quickItems.length) {
+      html += `<div class="tgrid cols-2 cols-quick">${quickItems.map(btnHtml).join("")}</div>`;
+    }
+    html += groupHtml("每日任务", dailyItems, dailyItems.length === 5 ? "cols-5" : "");
+    html += groupHtml("每周任务", weeklyItems, weeklyItems.length === 4 ? "cols-4" : "");
+    if (monthlyItems.length && utilItems.length) {
+      html += `<div class="tgroup-row">
+        ${groupHtml("每月任务", monthlyItems, "cols-1")}
+        ${groupHtml("工具", utilItems, "cols-1")}
       </div>`;
+    } else {
+      html += groupHtml("每月任务", monthlyItems, "cols-2");
+      html += groupHtml("工具", utilItems, "cols-2");
     }
-    const known = new Set(["daily", "weekly", "monthly", "utility"]);
-    const rest = tasks.filter((t) => !t.full && !known.has(t.period));
-    if (rest.length) {
-      html += `<div class="tgroup"><div class="tgroup-h">其他<span>${rest.length}</span></div>
-        <div class="tgrid">${rest.map(btnHtml).join("")}</div></div>`;
-    }
+    html += groupHtml("人工任务", manualItems, "cols-2");
+
     const wrap = $("tgrid");
     wrap.className = "tgroups";
     wrap.innerHTML = html;
@@ -1079,7 +1219,8 @@ function loginTick() {
       const btn = $("loginBtn");
       const at = j.at ? new Date(j.at).toLocaleTimeString("zh-CN", { hour12: false }) : "";
       if (j.status === "done" || j.ok === true) {
-        el.innerHTML = `<span style="color:#2ecc71">✅ 登录有效</span> <span style="color:var(--dim)">（${esc(at)} 确认）</span>`;
+        const detail = j.message && j.message !== "登录成功" && j.message !== "登录态有效" ? ` · ${esc(j.message)}` : "";
+        el.innerHTML = `<span style="color:#2ecc71">✅ 登录有效</span> <span style="color:var(--dim)">（${esc(at)} 确认${detail}）</span>`;
         btn.className = "btn";
         btn.textContent = "重新登录";
       } else if (j.status === "waiting" || j.status === "need-scan") {
