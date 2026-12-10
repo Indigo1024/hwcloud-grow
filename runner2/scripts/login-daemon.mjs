@@ -21,7 +21,7 @@
 import { launchPersistentBrowser } from "./browser-utils.mjs";
 import { acquire, release } from "./browser-lock.mjs";
 import QRCode from "qrcode";
-import { existsSync, readFileSync, writeFileSync, chmodSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, chmodSync, mkdirSync, renameSync, rmSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
@@ -533,6 +533,110 @@ function triggerDailyRun({ force = false } = {}) {
   }
 }
 
+/**
+ * 当日任务兜底巡检。
+ *
+ * 准点触发交给 cron（每天 07:30 北京时间），但机器重启、cron 漏跑、
+ * 或当天任务跑到一半被杀时，会整天没有分数。所以在登录守护里加一层巡检：
+ *
+ *   · 从 07:30 起，每 5 小时巡检一次（≈12:30 / 17:30 / 22:30，跨天重置）；
+ *   · 巡检只回答一个问题：今天有没有一条成功的完整每日流程；
+ *   · 有 → 什么都不做；没有 → 补跑一次；
+ *   · 该账号的锁仍被活进程持有时跳过，绝不和正在跑的任务抢浏览器。
+ *
+ * 补跑用的是 daily-run.sh，脚本内部按官方 isFinish 逐项幂等，
+ * 万一判断有偏差，最坏也只是多几行「本周期已完成，跳过」。
+ */
+const DAILY_START_MINUTES = Number(process.env.HWCLOUD_DAILY_START_MINUTES || 7 * 60 + 30); // 07:30
+const CATCHUP_INTERVAL_MS = Number(process.env.HWCLOUD_CATCHUP_INTERVAL_H || 5) * 3600 * 1000;
+
+function cstDateOf(iso) {
+  try {
+    return new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" });
+  } catch {
+    return "";
+  }
+}
+
+function cstToday() {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" });
+}
+
+/** 当前北京时间的「当天第几分钟」，用于和 07:30 比较 */
+function cstMinutesNow() {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Shanghai",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+  const h = Number(parts.find((p) => p.type === "hour")?.value || 0);
+  const m = Number(parts.find((p) => p.type === "minute")?.value || 0);
+  return h * 60 + m;
+}
+
+/** 今天是否已有一条成功结束的完整每日流程 */
+function hasSuccessfulDailyToday() {
+  try {
+    const dir = join(STATE_DIR, "runs");
+    const today = cstToday();
+    for (const f of readdirSync(dir)) {
+      if (!f.startsWith(`run-${ACCOUNT_ID}-`) || !f.endsWith(".json")) continue;
+      let j;
+      try {
+        j = JSON.parse(readFileSync(join(dir, f), "utf8"));
+      } catch {
+        continue;
+      }
+      if (j.key !== "full-daily") continue;
+      if (cstDateOf(j.startedAt) !== today) continue;
+      if (j.exitCode === 0) return true;
+    }
+  } catch {}
+  return false;
+}
+
+/** 该账号是否已有活进程持锁（cron 记账或面板执行器写的锁） */
+function accountLockLive() {
+  try {
+    const f = join(STATE_DIR, "locks", `${ACCOUNT_ID}.lock`);
+    if (!existsSync(f)) return false;
+    const j = JSON.parse(readFileSync(f, "utf8"));
+    if (!j?.pid) return false;
+    process.kill(j.pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let lastCatchupAt = 0;
+
+function catchUpMissedDaily() {
+  if (process.env.HWCLOUD_AUTO_TASKS === "0") return false;
+
+  // 07:30 之前不巡检：还没到今天的起跑点，抢跑会和 cron 撞车
+  if (cstMinutesNow() < DAILY_START_MINUTES) return false;
+
+  const now = Date.now();
+  // 巡检节奏：每 5 小时一次。重启后第一个周期内也不重复巡检，
+  // 避免「刚补跑完守护重启又补一次」；跨 5 小时后新周期自然重置。
+  if (now - lastCatchupAt < CATCHUP_INTERVAL_MS) return false;
+  lastCatchupAt = now;
+
+  // 已有活进程在跑（cron 或面板触发），别插一脚
+  if (accountLockLive()) return false;
+
+  if (hasSuccessfulDailyToday()) {
+    log("🗓 巡检：今日每日任务已跑过，跳过");
+    return false;
+  }
+
+  const today = cstToday();
+  log(`🗓 巡检：今日（${today}）还没有成功的每日任务，兜底补跑一次`);
+  return triggerDailyRun({ force: true });
+}
+
 /** 扫码登录成功并释放浏览器锁后，立刻后台拉起一次积分采集，避免面板一直停在「待采集」 */
 function triggerPointsRefresh() {
   const dir = process.cwd();
@@ -857,7 +961,7 @@ async function main() {
       message: "登录态有效",
       checkedAt: Date.now(),
     });
-    // 守护单纯重启且登录态原本有效时，不再重复拉起每日+每周任务（定时交给 cron，仅扫码恢复后立即补跑）
+    // 守护重启且登录态有效：进入循环后由 5 小时巡检决定是否补跑，这里不额外触发
   } else if (ok === null || ok === undefined) {
     // 网络抖动：不下失效结论，进入常驻循环按当前「未知」状态处理。
     // 下一轮保活（或复检）会重新判定；期间不拉扫码，避免误伤有效登录。
@@ -951,7 +1055,9 @@ async function main() {
       const viaLabel = r.via === "http" ? "纯HTTP续期" : "浏览器Profile续期";
       log(`✅ 保活成功（${viaLabel}）`);
       writeStatus({ status: "valid", ok: true, message: `登录态有效（${viaLabel}）`, checkedAt: Date.now() });
-      // 常规保活只维护登录态；定时任务由 cron 准时执行，扫码恢复成功后已在 runQrLogin 内立即补跑。
+      // 常规保活本身只维护登录态；但每轮顺带检查「今天是否还没跑过每日任务」，
+      // 漏跑（cron 未触发 / 机器重启错过时间窗）时补一次，已跑过则完全不动。
+      catchUpMissedDaily();
     }
   }
 }

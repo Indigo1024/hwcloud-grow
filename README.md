@@ -146,12 +146,14 @@ node control/control-cli.mjs keepalive set 20
 定时任务参考，按北京时间 `TZ=Asia/Shanghai` 配置：
 
 ```cron
-30 0 * * *   /path/to/hwcloud-grow/runner/scripts/daily-run.sh
-0 9 * * 1    /path/to/hwcloud-grow/runner/scripts/weekly-run.sh
-7,37 * * * * /path/to/hwcloud-grow/runner/scripts/refresh-points.sh
+30 7 * * *    /path/to/hwcloud-grow/runner/scripts/daily-run.sh
+0 9 * * 1     /path/to/hwcloud-grow/runner/scripts/weekly-run.sh
+7,37 * * * *  /path/to/hwcloud-grow/runner/scripts/refresh-points.sh
 ```
 
-如果要同时挂两个号，给 `runner2/` 同样装一遍依赖，cron 里对应指向 `runner2/scripts/` 就行，默认账号标识是 `acct2`。
+每日流程从北京时间 **07:30** 起跑。跑完之后由登录守护接着做兜底巡检：从 07:30 起每 5 小时看一次「今天有没有一条成功的每日流程」，已经跑过就什么都不做，没跑过才补跑一次。所以即使 cron 漏跑、机器重启，或者任务跑到一半被中断，当天也不会整天空着。巡检前会先看该账号锁是否还被活进程持有，绝不会和正在跑的任务抢浏览器。
+
+如果要同时挂两个号，给 `runner2/` 同样装一遍依赖，cron 里对应指向 `runner2/scripts/` 就行，默认账号标识是 `acct2`。第二个号的每日流程建议晚两分钟起跑，避开同时开浏览器。
 
 ## 数据目录和部署习惯
 
