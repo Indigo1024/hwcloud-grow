@@ -1434,7 +1434,7 @@ function fmtWhen(iso) {
   return d.toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
 }
 
-function renderHistory(hs) {
+function renderHistory(hs, accountRunning) {
   const wrap = $("histWrap");
   if (!hs.length) { wrap.style.display = "none"; return; }
   wrap.style.display = "";
@@ -1442,7 +1442,9 @@ function renderHistory(hs) {
     const st = new Date(h.startedAt).getTime();
     let res, dur;
     if (!h.finishedAt) {
-      const stillRunning = Date.now() - st < 6 * 3600 * 1000;
+      const stillRunning = typeof h.running === "boolean"
+        ? h.running
+        : (Boolean(accountRunning) && Date.now() - st < 6 * 3600 * 1000);
       res = stillRunning ? `<span class="hst res busy">进行中</span>` : `<span class="hst res bad">中断</span>`;
       dur = stillRunning ? fmtDurShort(Math.floor((Date.now() - st) / 1000)) : "—";
     } else {

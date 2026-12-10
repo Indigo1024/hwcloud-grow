@@ -33,9 +33,14 @@ if [ "${HWCLOUD_PANEL_RUN:-}" != "1" ]; then
     "$HWCLOUD_ACCOUNT" full-daily "完整每日流程" 2>/dev/null) || RUN_REC_ID=""
 fi
 record_end() {
-  [ -n "$RUN_REC_ID" ] && node ../control/record.mjs end "$HWCLOUD_ACCOUNT" "$RUN_REC_ID" "$1" >/dev/null 2>&1
+  if [ -n "$RUN_REC_ID" ]; then
+    local _id="$RUN_REC_ID"
+    RUN_REC_ID=""
+    node ../control/record.mjs end "$HWCLOUD_ACCOUNT" "$_id" "$1" >/dev/null 2>&1
+  fi
   return 0
 }
+trap 'record_end -15; exit 143' TERM INT HUP
 
 node scripts/grow-v2-run.mjs daily
 rc=$?

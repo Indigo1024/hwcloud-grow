@@ -504,16 +504,26 @@ function triggerDailyRun({ force = false } = {}) {
   const dir = process.cwd();
   const logFile = `${dir}/logs/auto-daily-${ACCOUNT_ID}-${new Date().toISOString().slice(0, 10)}.log`;
   try {
-    // 串行执行：先日任务再周任务。两个脚本都用 logs/grow-v2-<acc>.lock，
-    // 同时启动会有一个被 flock 直接跳过，所以必须串起来。
-    const child = spawn("/bin/bash", ["-c",
-      "bash scripts/daily-run.sh; bash scripts/weekly-run.sh",
-    ], {
-      cwd: dir,
-      detached: true,
-      stdio: ["ignore", "ignore", "ignore"],
-      env: { ...process.env, HWCLOUD_ACCOUNT: ACCOUNT_ID },
-    });
+    // 串行执行：先日任务再周任务。两个脚本共用 logs/grow-v2-<acc>.lock，必须串行。
+    // 优先通过 systemd-run 放进独立 transient unit，避免登录守护重启（如 apt 升级）时
+    // 连同 cgroup 把正在跑的任务拦腰杀掉并留下未结束的历史记录。
+    const env = { ...process.env, HWCLOUD_ACCOUNT: ACCOUNT_ID };
+    const unitName = `hwcloud-postscan-${ACCOUNT_ID}-${Date.now()}`;
+    const KEEP_ENV = ["PATH", "HOME", "LANG", "DISPLAY", "HWCLOUD_ACCOUNT", "HWCLOUD_DATA_DIR", "PANEL_STATIC_DIR"];
+    const setenv = KEEP_ENV.filter((k) => env[k]).map((k) => `--setenv=${k}=${env[k]}`);
+    let child;
+    try {
+      child = spawn("systemd-run", [
+        "--collect", "--quiet", `--unit=${unitName}`,
+        `--working-directory=${dir}`,
+        ...setenv,
+        "--", "/bin/bash", "-c", "bash scripts/daily-run.sh; bash scripts/weekly-run.sh",
+      ], { cwd: dir, detached: true, stdio: ["ignore", "ignore", "ignore"], env });
+    } catch {
+      child = spawn("/bin/bash", ["-c",
+        "bash scripts/daily-run.sh; bash scripts/weekly-run.sh",
+      ], { cwd: dir, detached: true, stdio: ["ignore", "ignore", "ignore"], env });
+    }
     child.unref();
     log(`🚀 已后台触发每日+每周任务（账号 ${ACCOUNT_ID}，详见 ${dir}/logs/daily-*.log 与 weekly-*.log）`);
     return true;
@@ -847,8 +857,7 @@ async function main() {
       message: "登录态有效",
       checkedAt: Date.now(),
     });
-    // 启动时登录态就有效也触发一次当周+当日任务（5 小时节流，幂等安全）
-    if (!once) triggerDailyRun();
+    // 守护单纯重启且登录态原本有效时，不再重复拉起每日+每周任务（定时交给 cron，仅扫码恢复后立即补跑）
   } else if (ok === null || ok === undefined) {
     // 网络抖动：不下失效结论，进入常驻循环按当前「未知」状态处理。
     // 下一轮保活（或复检）会重新判定；期间不拉扫码，避免误伤有效登录。
@@ -942,9 +951,7 @@ async function main() {
       const viaLabel = r.via === "http" ? "纯HTTP续期" : "浏览器Profile续期";
       log(`✅ 保活成功（${viaLabel}）`);
       writeStatus({ status: "valid", ok: true, message: `登录态有效（${viaLabel}）`, checkedAt: Date.now() });
-      // 扫码成功/保活成功后自动跑任务：daily/weekly 自带幂等（已到账会跳过），
-      // 重复跑只是多几次「跳过」日志，不会重复发分。
-      triggerDailyRun();
+      // 常规保活只维护登录态；定时任务由 cron 准时执行，扫码恢复成功后已在 runQrLogin 内立即补跑。
     }
   }
 }

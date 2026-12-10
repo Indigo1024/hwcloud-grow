@@ -27,10 +27,19 @@ if [ "${HWCLOUD_PANEL_RUN:-}" != "1" ]; then
   RUN_REC_ID=$(HWCLOUD_ALIVE_PID=$$ node ../control/record.mjs begin \
     "$HWCLOUD_ACCOUNT" full-weekly "完整每周流程" 2>/dev/null) || RUN_REC_ID=""
 fi
+record_end() {
+  if [ -n "$RUN_REC_ID" ]; then
+    local _id="$RUN_REC_ID"
+    RUN_REC_ID=""
+    node ../control/record.mjs end "$HWCLOUD_ACCOUNT" "$_id" "$1" >/dev/null 2>&1
+  fi
+  return 0
+}
+trap 'record_end -15; exit 143' TERM INT HUP
 
 node scripts/grow-v2-run.mjs weekly
 rc=$?
 node scripts/points-snapshot.mjs || rc=2
 printf '[%s] 每周任务结束，退出码=%s\n' "$(date '+%F %T')" "$rc"
-[ -n "$RUN_REC_ID" ] && node ../control/record.mjs end "$HWCLOUD_ACCOUNT" "$RUN_REC_ID" "$rc" >/dev/null 2>&1
+record_end "$rc"
 exit "$rc"

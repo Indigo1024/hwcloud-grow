@@ -246,14 +246,39 @@ export function tailRunLog(acc, lines = 12) {
 
 /** 运行历史（最近 N 次），面板「运行历史」区用 */
 export function history(acc, limit = 30) {
-  return listRunRecords(acc).slice(0, limit).map((r) => ({
-    runId: r.runId,
-    key: r.key,
-    title: r.title,
-    startedAt: r.startedAt,
-    finishedAt: r.finishedAt || null,
-    exitCode: r.exitCode,
-    signal: r.signal || null,
-    trigger: r.trigger || null,
-  }));
+  const active = readLock(acc);
+  const now = Date.now();
+  return listRunRecords(acc).slice(0, limit).map((r) => {
+    let running = false;
+    if (!r.finishedAt) {
+      if (active && active.runId === r.runId) {
+        running = true;
+      } else if (!r.interrupted) {
+        // 启动最初几秒内锁文件可能刚写入，留 15 秒宽限；超过且非当前持锁任务即视为已中断并落盘标记，避免误显「进行中」或未来撞 PID 复用
+        const ageMs = now - new Date(r.startedAt || 0).getTime();
+        if (ageMs >= 0 && ageMs < 15_000 && r.pid) {
+          try { process.kill(r.pid, 0); running = true; } catch {}
+        } else if (r.metaPath) {
+          try {
+            const raw = JSON.parse(readFileSync(r.metaPath, "utf8"));
+            if (!raw.finishedAt && !raw.interrupted) {
+              raw.interrupted = true;
+              writeFileSync(r.metaPath, JSON.stringify(raw, null, 2), "utf8");
+            }
+          } catch {}
+        }
+      }
+    }
+    return {
+      runId: r.runId,
+      key: r.key,
+      title: r.title,
+      startedAt: r.startedAt,
+      finishedAt: r.finishedAt || null,
+      exitCode: r.exitCode,
+      signal: r.signal || null,
+      trigger: r.trigger || null,
+      running,
+    };
+  });
 }
