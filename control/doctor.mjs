@@ -17,7 +17,7 @@
  *
  * 退出码: 0=全部就绪  1=有阻塞项  2=有警告但可运行
  */
-import { existsSync, readdirSync, mkdirSync, accessSync, constants } from "node:fs";
+import { existsSync, readdirSync, mkdirSync, accessSync, constants, readFileSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -56,13 +56,13 @@ function inRunners(rel) {
 }
 
 // ── 3. 浏览器二进制 ──────────────────────────────────────────
+const pwCacheDir =
+  process.env.PLAYWRIGHT_BROWSERS_PATH ||
+  join(process.env.HOME || "/root", ".cache", "ms-playwright");
 {
-  const home = process.env.HOME || "/root";
-  const cacheDir =
-    process.env.PLAYWRIGHT_BROWSERS_PATH || join(home, ".cache", "ms-playwright");
   let found = [];
   try {
-    found = readdirSync(cacheDir).filter((d) => /^chromium/.test(d));
+    found = readdirSync(pwCacheDir).filter((d) => /^chromium/.test(d));
   } catch {}
   if (found.length) {
     add("浏览器二进制", "ok", `已下载：${found.join(", ")}`);
@@ -70,10 +70,63 @@ function inRunners(rel) {
     add(
       "浏览器二进制",
       "fail",
-      `未找到（${cacheDir} 为空或不存在）`,
+      `未找到（${pwCacheDir} 为空或不存在）`,
       "执行：cd runner && npx playwright install chromium\n" +
         "  （注意：npm install 不会自动下载浏览器，必须单独跑这一步）",
     );
+  }
+}
+
+// ── 3a. 浏览器版本与 playwright 期望是否匹配 ──────────────────
+// 「有 chromium 目录」不等于「版本对得上」。playwright 把期望的浏览器版本
+// 写死在 node_modules/playwright-core/browsers.json 里，运行时按 revision
+// 找目录，找不到就抛 `Executable doesn't exist at .../chromium_headless_shell-XXXX/...`。
+//
+// 生产上踩过：本机同时装了 Python 版 playwright，某次 `playwright install`
+// 把 chromium-1228 换成了 1255，Node 侧仍要 1228，于是每轮浏览器心跳都抛错。
+// 更糟的是异常冒泡把守护带崩，systemd 拉起后又立刻巡检，形成每小时崩溃循环。
+// 这类问题必须在自检阶段就拦住，而不是等半夜崩了才发现。
+{
+  const browsersJson = inRunners(join("node_modules", "playwright-core", "browsers.json"));
+  if (browsersJson) {
+    let expected = [];
+    try {
+      const j = JSON.parse(readFileSync(browsersJson, "utf8"));
+      expected = (j.browsers || [])
+        .filter((b) => /^chromium(-headless-shell)?$/.test(b.name))
+        .map((b) => ({ name: b.name.replace(/-/g, "_"), revision: String(b.revision) }));
+    } catch {}
+
+    if (expected.length) {
+      let actual = [];
+      try {
+        actual = readdirSync(pwCacheDir);
+      } catch {}
+
+      const missing = expected.filter(
+        (e) => !actual.some((d) => d === `${e.name}-${e.revision}`),
+      );
+
+      if (!missing.length) {
+        add("浏览器版本匹配", "ok",
+            `chromium-${expected.map((e) => e.revision).join(" / ")} 与 playwright 期望一致`);
+      } else {
+        const need = missing.map((m) => `${m.name}-${m.revision}`).join("、");
+        const have = actual.filter((d) => /^chromium/.test(d)).join("、") || "无";
+        add(
+          "浏览器版本匹配",
+          "fail",
+          `playwright 需要 ${need}，实际只有 ${have}`,
+          "在 runner/ 下按当前 playwright 版本重新下载：\n" +
+            "      cd runner && npx playwright install chromium\n" +
+            "  常见诱因：本机还装了 Python 版 playwright，执行它的\n" +
+            "  `playwright install` 会覆盖同一个缓存目录（~/.cache/ms-playwright），\n" +
+            "  把 Node 侧需要的版本换掉。两套 playwright 共存时，装完 Python 侧\n" +
+            "  记得回 runner/ 再跑一次 npx playwright install chromium。\n" +
+            "  也可用 PLAYWRIGHT_BROWSERS_PATH 让两者各自独立缓存。",
+        );
+      }
+    }
   }
 }
 
@@ -107,12 +160,21 @@ if (checks.every((c) => c.status !== "fail")) {
   } else if (out.startsWith("ERR:")) {
     const msg = out.slice(4);
     const isLib = /libnss|libatk|libx11|Shared library|error while loading/i.test(msg);
-    add("浏览器可启动（实测）", "fail", msg.slice(0, 90),
-        isLib
-          ? "缺少系统库。Debian/Ubuntu 上执行：\n" +
-            "      npx playwright install-deps chromium\n" +
-            "  （或 apt install -y libnss3 libatk1.0-0 libatk-bridge2.0-0 libx11-xcb1 libxcomposite1 libxdamage1 libxrandr2 libgbm1 libasound2）"
-          : "请在 runner/ 下重试：npx playwright install chromium");
+    const isMissingExe = /Executable doesn't exist|Looks like Playwright/i.test(msg);
+    let hint;
+    if (isLib) {
+      hint = "缺少系统库。Debian/Ubuntu 上执行：\n" +
+        "      npx playwright install-deps chromium\n" +
+        "  （或 apt install -y libnss3 libatk1.0-0 libatk-bridge2.0-0 libx11-xcb1 libxcomposite1 libxdamage1 libxrandr2 libgbm1 libasound2）";
+    } else if (isMissingExe) {
+      hint = "playwright 找不到它期望的浏览器版本（目录存在但 revision 不对）。\n" +
+        "  在 runner/ 下重新下载：npx playwright install chromium\n" +
+        "  若本机同时装有 Python 版 playwright，它的 install 会覆盖同一个缓存目录，\n" +
+        "  装完 Python 侧记得回 runner/ 再跑一次上面的命令。";
+    } else {
+      hint = "请在 runner/ 下重试：npx playwright install chromium";
+    }
+    add("浏览器可启动（实测）", "fail", msg.slice(0, 90), hint);
   } else {
     add("浏览器可启动（实测）", "warn",
         "探测未返回结果（可能超时）—— 可手动在 runner/ 下跑一次任务确认");

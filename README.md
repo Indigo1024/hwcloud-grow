@@ -176,12 +176,20 @@ node control/control-cli.mjs keepalive set 20
 
 ## 碰到问题先看这几条
 
+先跑一次环境自检，大部分问题它能直接告诉你怎么修：
+
+```bash
+node control/doctor.mjs
+```
+
 - **面板能打开，点任务没反应或者报缺依赖**：多半是 `runner/` 里只跑了 `npm install`，漏了 `npx playwright install chromium` 或 `install-deps`。
+- **报 `Executable doesn't exist at .../chromium_headless_shell-XXXX/...`**：playwright 找不到它期望的浏览器版本，通常是缓存目录里的 chromium 版本被换掉了。最常见的原因是这台机器同时装了 Python 版 playwright，在别处执行 `playwright install` 会覆盖同一个缓存目录 `~/.cache/ms-playwright`，把 Node 侧要的版本顶掉。修复：回到 `runner/` 重新执行 `npx playwright install chromium`。想彻底避免两套互相覆盖，可以给 Node 侧单独指定缓存目录，例如在 systemd 或启动脚本里设 `PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright-node`，再重新装一次。
 - **扫码页空白或一直占位图**：没装 Chromium，或者没设置 `DISPLAY`、Xvfb 没起。
 - **提示找不到已保存登录态**：还没扫过码，去 `/scan.html` 扫一遍即可。
 - **鸿蒙 Star 跑完没立刻加分**：先核对 PAT 和鸿蒙站绑定的 GitCode 是不是同一个号。GitCode 点完 Star 同步到鸿蒙接口通常有 10 秒到 3 分钟延迟，脚本会自动退避轮询校验，并记住当天点过的仓，不会傻傻连点好几个仓。
 - **AI 云原生提 Issue 提示未绑定**：去 `https://aidevbp.developer.huaweicloud.com/#tasks` 单独点一次「前往 GitCode 授权绑定」。未绑定前脚本会主动停下，避免白提一条不计分的 Issue。
 - **日志里报失败，但分数好像涨了**：去 `runner/logs/` 翻一下当天日志，顺手核对成长中心流水，偶尔是官方接口返回慢导致超时，实际已经结算。
+- **任务每天重复跑很多次、日志里反复出现同一个报错**：多半是登录守护在崩溃后被 systemd 反复拉起。守护本身已经做到单轮异常不退出，但如果你跑的是更早的版本，先升级；升级后仍有循环，去看 `runner/logs/login-daemon-*.log` 里每轮开头那行报错，按上面第一条对症处理。
 
 更细的排错套路和二开约定都写在 [MAINTAINING.md](MAINTAINING.md) 里。
 

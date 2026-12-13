@@ -24,6 +24,31 @@ node control/doctor.mjs
 
 缺依赖、缺系统库、Xvfb 没起、`DISPLAY` 没设，这一条全能看出来。
 
+**浏览器版本不匹配**是这里最隐蔽的一类。playwright 把期望的浏览器版本写死在 `node_modules/playwright-core/browsers.json`，运行时按 revision 找目录，找不到就抛：
+
+```
+browserType.launch: Executable doesn't exist at
+/root/.cache/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-linux64/chrome-headless-shell
+```
+
+目录里明明有 `chromium-1255`，但它要的是 `1228`。最常见诱因是这台机器同时装了 Python 版 playwright：两套共用 `~/.cache/ms-playwright`，谁后执行 `playwright install` 谁说了算，Python 侧装完就把 Node 侧要的版本顶掉了。
+
+自检里「浏览器版本匹配」这一项会直接比对期望 revision 和实际目录，不匹配就报错并给修复命令。修复方式：
+
+```bash
+cd runner && npx playwright install chromium
+```
+
+如果想彻底避免两套互相覆盖，给 Node 侧单独指定缓存目录，例如在 systemd unit 或启动脚本里加：
+
+```
+Environment=PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright-node
+```
+
+然后重新执行一次 `npx playwright install chromium`。
+
+> 这个坑曾经造成过线上故障：浏览器心跳每轮抛异常 → 异常冒泡让守护 `exit(1)` → systemd 拉起后巡检节流（当时还只在内存里）归零 → 立刻又补跑 → 再崩，形成每小时一轮的崩溃循环。现在守护侧已经做到「单轮异常不退出」且「巡检节流落盘」，但环境版本对不上时任务仍然跑不了，所以自检这一步不能省。
+
 ### 3. 单个任务失败
 
 看对应日志，包括 `runner/logs/daily-YYYYMMDD.log`、`weekly-YYYYMMDD.log` 或面板里的任务日志：
