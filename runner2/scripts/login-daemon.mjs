@@ -378,7 +378,23 @@ async function checkSession({ forceBrowserHeartbeat = false } = {}) {
       }
     }
     // Layer 2：持久化 Chrome Profile 兜底续期 + 控制台真实活跃心跳
-    return await checkSessionBrowserInner();
+    // 浏览器层任何异常都只降级为「本轮未完成」，绝不能冒泡把守护进程带崩。
+    // 2026-12-13 踩坑：Playwright 浏览器二进制被换掉后 launchPersistentBrowser 抛错，
+    // 异常一路冒到 main 导致 uncaughtException 退出，systemd 拉起后立刻又巡检，
+    // 形成「崩溃→重启→补跑失败→再崩溃」每小时一轮的死循环。
+    try {
+      return await checkSessionBrowserInner();
+    } catch (e) {
+      const msg = String(e?.message || e).split("\n")[0].slice(0, 160);
+      const browserBroken = /Executable doesn't exist|Looks like Playwright|browserType\.launch/i.test(msg);
+      if (browserBroken) {
+        log(`  ⚠️ 浏览器不可用（${msg}），本轮跳过浏览器兜底。纯 HTTP 续期正常时不影响登录态`);
+        log("     修复：在 runner/ 下执行 npx playwright install chromium");
+      } else {
+        log(`  ⚠️ 浏览器兜底异常（${msg}），本轮按未完成处理，下轮再试`);
+      }
+      return { ok: null, reason: "browser-error" };
+    }
   } finally {
     releaseBrowserLock();
   }
@@ -596,6 +612,32 @@ function hasSuccessfulDailyToday() {
   return false;
 }
 
+/**
+ * 巡检节流时间戳落盘。
+ * 只放内存的话，守护进程一旦重启（崩溃、systemd 重启、机器重启）就归零，
+ * 重启后第一轮保活立刻又巡检一次，形成「崩→重启→立刻补跑→再崩」的循环。
+ */
+function catchupStampFile() {
+  return join(STATE_DIR, `catchup-${ACCOUNT_ID}.json`);
+}
+
+function readLastCatchupAt() {
+  try {
+    const j = JSON.parse(readFileSync(catchupStampFile(), "utf8"));
+    const v = Number(j?.lastCatchupAt || 0);
+    return Number.isFinite(v) ? v : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeLastCatchupAt(ts) {
+  try {
+    mkdirSync(STATE_DIR, { recursive: true });
+    writeFileSync(catchupStampFile(), JSON.stringify({ lastCatchupAt: ts, updatedAt: new Date().toISOString() }, null, 2));
+  } catch {}
+}
+
 /** 该账号是否已有活进程持锁（cron 记账或面板执行器写的锁） */
 function accountLockLive() {
   try {
@@ -619,10 +661,11 @@ function catchUpMissedDaily() {
   if (cstMinutesNow() < DAILY_START_MINUTES) return false;
 
   const now = Date.now();
-  // 巡检节奏：每 5 小时一次。重启后第一个周期内也不重复巡检，
-  // 避免「刚补跑完守护重启又补一次」；跨 5 小时后新周期自然重置。
-  if (now - lastCatchupAt < CATCHUP_INTERVAL_MS) return false;
+  // 巡检节奏：每 5 小时一次，时间戳落盘，守护重启也不会重置节流
+  const last = Math.max(lastCatchupAt, readLastCatchupAt());
+  if (now - last < CATCHUP_INTERVAL_MS) return false;
   lastCatchupAt = now;
+  writeLastCatchupAt(now);
 
   // 已有活进程在跑（cron 或面板触发），别插一脚
   if (accountLockLive()) return false;
@@ -995,7 +1038,15 @@ async function main() {
 
     const forceBrowserHeartbeat = ok && httpOnlyRounds >= BROWSER_HEARTBEAT_EVERY - 1;
     log(ok ? `定期保活检查（间隔 ${Math.round(getKeepaliveMs() / 60000)} 分钟）…` : "扫码后快速复检…");
-    const r = await checkSession({ forceBrowserHeartbeat });
+    let r;
+    try {
+      r = await checkSession({ forceBrowserHeartbeat });
+    } catch (e) {
+      // 兜底：单轮保活的任何未预期异常都不许终止守护，按网络抖动处理等下轮
+      const msg = String(e?.message || e).split("\n")[0].slice(0, 160);
+      log(`⚠️ 本轮保活抛异常（${msg}），不下结论，等下一轮`);
+      r = { ok: null, reason: "unexpected-error" };
+    }
     if (r.ok === false) {
       ok = false;
       busyCount = 0;
@@ -1081,6 +1132,24 @@ function describeLockHolder(acc) {
     return "读取失败: " + String(e).slice(0, 60);
   }
 }
+
+// 进程级兜底：宁可让守护「带病运行」并在状态里暴露错误，
+// 也不要 exit 让 systemd 反复重启（重启会把巡检节流、保活节奏全部打乱）。
+process.on("uncaughtException", (e) => {
+  const msg = String(e?.stack || e).slice(0, 400);
+  console.error("[uncaughtException]", msg);
+  try {
+    writeStatus({ status: "error", ok: false, message: `未捕获异常：${String(e?.message || e).slice(0, 160)}` });
+  } catch {}
+});
+
+process.on("unhandledRejection", (e) => {
+  const msg = String(e?.stack || e).slice(0, 400);
+  console.error("[unhandledRejection]", msg);
+  try {
+    writeStatus({ status: "error", ok: false, message: `未处理 Promise 拒绝：${String(e?.message || e).slice(0, 160)}` });
+  } catch {}
+});
 
 main().catch((e) => {
   console.error(e);
