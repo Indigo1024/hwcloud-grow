@@ -88,7 +88,13 @@ const pwCacheDir =
 // 这类问题必须在自检阶段就拦住，而不是等半夜崩了才发现。
 {
   const browsersJson = inRunners(join("node_modules", "playwright-core", "browsers.json"));
-  if (browsersJson) {
+  if (!browsersJson) {
+    // 依赖还没装时无法得知期望版本，但要把「装完之后必须再装浏览器」说清楚，
+    // 否则新手跑完 npm install 就以为完事了。
+    add("浏览器版本匹配", "warn", "playwright 依赖未安装，无法比对期望版本",
+        "先装依赖，再装浏览器（两步都要）：\n" +
+        "      cd runner && npm install && npx playwright install chromium");
+  } else {
     let expected = [];
     try {
       const j = JSON.parse(readFileSync(browsersJson, "utf8"));
