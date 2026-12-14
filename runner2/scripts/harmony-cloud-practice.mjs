@@ -15,17 +15,28 @@
  *   6. 轮询成长中心确认 hm_weekly_case_experience.isFinish 或本周 +100 流水入账
  */
 import { chromium } from "playwright";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { GrowApi } from "./grow-api.mjs";
 import { resolveAuthFile, saveAuthState, gotoWithRetry } from "./auth-utils.mjs";
 import { resolveAccountId } from "./accounts.mjs";
-import { GROW_URL } from "./auth-path.mjs";
+import { GROW_URL, STORAGE_DIR } from "./auth-path.mjs";
 
 const ACCOUNT_ID = resolveAccountId(process.env.HWCLOUD_ACCOUNT);
 const TASK_TAG = "hm_weekly_case_experience";
-const HARMONY_VERSION_SELECT_URL =
+const HARMONY_BASE = "https://harmonybp.developer.huaweicloud.com";
+// 兜底用：案例列表接口不可用时的固定入口（Takeaway 模板）。
+// 正常流程优先从 /api/cases 动态轮换案例（见 selectFreshCase）。
+const HARMONY_VERSION_SELECT_FALLBACK =
   "https://harmonybp.developer.huaweicloud.com/cloud/version-select?repo_name=HarmonyOS-APPTMPL-Takeaway&repo_url=https%3A%2F%2Fgitcode.com%2Fharmony-practice-center%2FHarmonyOS-APPTMPL-Takeaway";
 const DEVSPACE_EXPERIENCE_FALLBACK =
   "https://devstation.developer.huaweicloud.com/aidevspace?dc=fI-_SjNBFEdfZbn1Lkzy5d83rVUeQCwkxZ3ZG3dk584wM7ugy4JgpZVoZWNto1ZiCiEv40p8C0kewPIHPzjndMBoCSR83zwMn1fZz2a7u38cXp92H-9fm5dhe52dkDpeQg66iclZc4nJOI4gO0BTUhs9atovXSEz1SChpJZq5ylADqWzaHhZgoTpQqsRrcf_9HQy0Qv1fz4bkZqLsZ4IMZ9NIYcaG9YVyNMOvAsJ5GghhOhXOTBReeR4bYIFucY6Ug4xkY-Hc43qQB7u3obb5z8rnLXIe51zpwritrDIeEYha3xWYbCOLwofUCejqdDEiQL0q77vfwMAAP__&dc_sign=7e4ad04ecf1b8e334b2ecd0b45046913a9b8b48ceac5690b0d19313e98043717";
+
+// 成长中心规则：「同一个案例 30 天内重复实践不会获得积分」。
+// 2026-12-14 实测：12-08 那周练过 Takeaway 后，本周继续用同一个写死链接，
+// 动作全部完成但 hm_weekly_case_experience 始终 is_finish=false。
+// 因此每次执行前从 /api/cases 动态挑一个 35 天内没练过的新案例（参考 xiit02/hwcloud 的做法）。
+const CASE_COOLDOWN_DAYS = 35;
 
 const AUTO_AGREE_TEMP_CRED = process.env.HWCLOUD_DEVSPACE_AUTO_AGREE_TEMP_CRED !== "0";
 const ARGS = [
@@ -121,6 +132,84 @@ async function tryDismissUpgradeModal(page) {
   return false;
 }
 
+// ---- 案例轮换：避开「同一案例 30 天内重复实践不给积分」 ----
+
+function caseHistoryFile() {
+  return join(STORAGE_DIR, `harmony-practice-history-${ACCOUNT_ID}.json`);
+}
+
+function loadCaseHistory() {
+  try {
+    const j = JSON.parse(readFileSync(caseHistoryFile(), "utf8"));
+    return j && typeof j.practiced === "object" && j.practiced ? j.practiced : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCaseHistory(practiced) {
+  try {
+    mkdirSync(dirname(caseHistoryFile()), { recursive: true });
+    writeFileSync(caseHistoryFile(), JSON.stringify({ practiced }, null, 2));
+  } catch {}
+}
+
+/** 从案例 publicRepo 提取 repo 名称与干净 URL（去 .git 后缀与空白） */
+function cleanRepoUrl(raw) {
+  let u = String(raw || "").trim().replace(/\t/g, "");
+  u = u.replace(/\/+$/, "").replace(/\.git$/, "");
+  if (!u.includes("gitcode.com/")) return null;
+  const name = u.split("/").filter(Boolean).pop();
+  if (!name) return null;
+  return { name, url: u };
+}
+
+function buildVersionSelectUrl(repoName, repoUrl) {
+  const q = new URLSearchParams({ repo_name: repoName, repo_url: repoUrl });
+  return `${HARMONY_BASE}/cloud/version-select?${q.toString()}`;
+}
+
+/**
+ * 从 /api/cases 拉案例列表（该接口 page_size 会 422，每页固定 6 条，必须按 total 翻页）。
+ * 带账号 Cookie 直连，失败返回空数组。
+ */
+async function listCases(cookies, ua) {
+  const out = [];
+  try {
+    for (let page = 1; page <= 15; page++) {
+      const u = new URL(`${HARMONY_BASE}/api/cases?limit=200&page=${page}`);
+      const r = await fetch(u, {
+        headers: { "User-Agent": ua, Accept: "application/json", Referer: `${HARMONY_BASE}/`, Cookie: cookies },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!r.ok) break;
+      const j = await r.json().catch(() => null);
+      const cases = j?.cases || j?.data?.cases || [];
+      if (!cases.length) break;
+      out.push(...cases);
+      const total = Number(j?.total ?? j?.data?.total ?? 0);
+      if (total > 0 && out.length >= total) break;
+    }
+  } catch {}
+  return out;
+}
+
+/** 选一个 35 天内没练过的案例；全都练过或列表为空时返回 null（调用方走兜底链接） */
+function selectFreshCase(cases, practiced, now = Date.now()) {
+  const cutoff = now - CASE_COOLDOWN_DAYS * 24 * 3600 * 1000;
+  let fallback = null;
+  for (const c of cases) {
+    const repo = cleanRepoUrl(c.publicRepo);
+    if (!repo) continue;
+    if (!fallback) fallback = { ...repo, title: c.title || repo.name };
+    const lastTs = Date.parse(practiced[repo.name] || "");
+    if (!Number.isFinite(lastTs) || lastTs < cutoff) {
+      return { ...repo, title: c.title || repo.name };
+    }
+  }
+  return fallback;
+}
+
 async function checkTaskFinished(api) {
   const st = await api.myMissions().catch(() => null);
   if (!st || st.error) return { ok: null, error: st?.error || "query-failed" };
@@ -162,12 +251,45 @@ async function main() {
       return 0;
     }
 
-    // 2. 打开鸿蒙实践中心版本选择页，选择免费「体验版」→「立即进入」
+    // 2. 动态选择 35 天内没练过的案例（避免「同一案例 30 天内重复实践不给积分」）
+    let versionSelectUrl = HARMONY_VERSION_SELECT_FALLBACK;
+    let selectedCase = null;
+    try {
+      const authState = JSON.parse(readFileSync(resolveAuthFile(ACCOUNT_ID), "utf8"));
+      const metaFile = join(STORAGE_DIR, `session-meta-${ACCOUNT_ID}.json`);
+      let ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+      try {
+        ua = JSON.parse(readFileSync(metaFile, "utf8"))?.user_agent || ua;
+      } catch {}
+      const dm = (cd, h) => {
+        cd = String(cd || "").toLowerCase();
+        h = String(h || "").toLowerCase();
+        return cd.startsWith(".") ? h === cd.slice(1) || h.endsWith(cd) : h === cd;
+      };
+      const cookieHeader = (u) =>
+        (authState.cookies || [])
+          .filter((c) => c?.name && c?.domain && dm(c.domain, u.hostname))
+          .map((c) => `${c.name}=${c.value}`)
+          .join("; ");
+      const cases = await listCases(cookieHeader(new URL(`${HARMONY_BASE}/api/cases`)), ua);
+      const practiced = loadCaseHistory();
+      const fresh = selectFreshCase(cases, practiced);
+      if (fresh) {
+        selectedCase = fresh;
+        versionSelectUrl = buildVersionSelectUrl(fresh.name, fresh.url);
+        log(`选定本周鸿蒙案例：${fresh.title}（${fresh.name}）`);
+      } else {
+        log("⚠️ 案例列表不可用，使用默认案例兜底");
+      }
+    } catch (e) {
+      log(`⚠️ 案例轮换失败（${String(e?.message || e).slice(0, 80)}），使用默认案例兜底`);
+    }
+
     const page = await ctx.newPage();
     let enteredDevSpace = false;
     log("打开鸿蒙实践中心版本选择页（免费体验版）…");
     try {
-      await gotoWithRetry(page, HARMONY_VERSION_SELECT_URL, { attempts: 3, timeout: 60_000 });
+      await gotoWithRetry(page, versionSelectUrl, { attempts: 3, timeout: 60_000 });
       await sleep(3000);
       if (isHuaweiLoginUrl(page.url())) {
         log("❌ 跳转到了登录页，请先扫码登录");
@@ -319,10 +441,21 @@ async function main() {
 
     if (growCredited) {
       log("✅ 已确认到账：每周实践一次鸿蒙案例 +100");
+      if (selectedCase) {
+        const practiced = loadCaseHistory();
+        practiced[selectedCase.name] = new Date().toISOString();
+        saveCaseHistory(practiced);
+      }
       return 0;
     }
     if (createdProject || enteredIde) {
       log("⚠️ 已在体验版 DevSpace 创建项目/进入环境，暂未看到官方立刻翻绿，交由外层终审复核");
+      // 动作确实完成了，也把案例记入历史，避免下周撞同一个案例
+      if (selectedCase) {
+        const practiced = loadCaseHistory();
+        practiced[selectedCase.name] = new Date().toISOString();
+        saveCaseHistory(practiced);
+      }
       return 0;
     }
     log("❌ 工作区已就绪但未触发创建项目，也未看到官方确认完成");
