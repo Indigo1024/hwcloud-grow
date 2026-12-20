@@ -14,7 +14,7 @@
  *   node control-cli.mjs schedule get
  *   node control-cli.mjs schedule set <acc> <daily|weekly> <0|1>
  */
-import { readSchedule, setSchedule } from "./schedule.mjs";
+import { readSchedule, setSchedule, setAutoRun } from "./schedule.mjs";
 import { readKeepalive, setKeepalive } from "./keepalive.mjs";
 import { DEPLOYMENTS, TASKS, FULL_DAILY } from "./tasks.mjs";
 import { startTask, lastRun, tailRunLog, activeRun, history } from "./runner.mjs";
@@ -237,6 +237,10 @@ function scheduleCmd() {
   const [sub, ...rest] = args;
   if (sub === "set") {
     const [acc, field, val] = rest;
+    // 总开关：node control-cli.mjs schedule set autoRun 0/1
+    if (acc === "autoRun") {
+      return out(setAutoRun(val === "1" || val === "true"));
+    }
     const r = setSchedule(acc, field, val === "1" || val === "true");
     return out(r);
   }

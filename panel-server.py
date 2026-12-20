@@ -262,6 +262,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             acc, field, value = body.get("acc"), body.get("field"), body.get("value")
             if not acc or not field:
                 return self._json({"ok": False, "error": "缺少 acc 或 field"}, 400)
+            if acc == "autoRun":
+                field = "autoRun"
             return self._cli(["schedule", "set", str(acc), str(field), "1" if value else "0"])
         if path == "/api/keepalive":
             mins = body.get("intervalMinutes")

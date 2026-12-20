@@ -655,7 +655,15 @@ function accountLockLive() {
 let lastCatchupAt = 0;
 
 function catchUpMissedDaily() {
+  // 上游停服等场景的总开关：关闭后连兜底巡检也不跑（保活不受影响）
   if (process.env.HWCLOUD_AUTO_TASKS === "0") return false;
+  try {
+    const gateFile = join(PROJECT_ROOT, "control", "schedule.mjs");
+    if (existsSync(gateFile)) {
+      const schedule = JSON.parse(readFileSync(join(STATE_DIR, "schedule.json"), "utf8"));
+      if (schedule?.autoRun === false) return false;
+    }
+  } catch {}
 
   // 07:30 之前不巡检：还没到今天的起跑点，抢跑会和 cron 撞车
   if (cstMinutesNow() < DAILY_START_MINUTES) return false;
@@ -981,6 +989,52 @@ async function runQrLoginInner() {
   }
 }
 
+/**
+ * 上游维护期（grow-dataset 502 等）的登录态兜底判据：
+ * 不走浏览器、不走成长中心接口，直接拿 storageState 的 cookie 查华为云主 SSO。
+ * 返回 { ok: true|false|null, cookie }：true=确认在线，false=确认未登录，null=查不清（维持「网络抖动」处理）。
+ * 起因（2026-12-20）：成长中心停服公告当天 grow-dataset 全量 502，保活每轮都按「网络抖动」不下结论，
+ * 重启后 ok=false 的初始值被面板如实显示成「等待扫码」，看起来像登录态没保住，实际主 SSO 一直在线。
+ */
+async function probeSsoLogin(accId) {
+  const out = { ok: null, cookie: "" };
+  try {
+    const file = resolveAuthFile(accId);
+    if (!existsSync(file)) return out;
+    const st = JSON.parse(readFileSync(file, "utf8"));
+    const cookie = (st.cookies || [])
+      .filter((c) => /huaweicloud\.com$/i.test(String(c.domain || "")))
+      .map((c) => `${c.name}=${c.value}`)
+      .join("; ");
+    out.cookie = cookie;
+    if (!cookie) return out;
+    const r = await fetch("https://auth.huaweicloud.com/authui/isLogin", {
+      headers: { Cookie: cookie, "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) return out;
+    const j = await r.json().catch(() => null);
+    if (!j) return out;
+    if (j.result === "islogin") out.ok = true;
+    else if (typeof j.result === "string" && /not\s*login/i.test(j.result)) out.ok = false;
+    return out;
+  } catch {
+    return out;
+  }
+}
+
+/** 成长中心接口维护期间正常保活走不通，用同一份 cookie 踩控制台首页补 IAM 活跃心跳 */
+async function touchConsoleHeartbeat(cookie) {
+  if (!cookie) return;
+  try {
+    await fetch("https://console.huaweicloud.com/", {
+      headers: { Cookie: cookie, "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36" },
+      redirect: "follow",
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch {}
+}
+
 async function main() {
   log("登录守护启动");
 
@@ -1087,12 +1141,33 @@ async function main() {
       netFlapCount = (netFlapCount || 0) + 1;
       busyCount = 0;
       log(`⚠️ 保活因网络抖动未完成（${r.reason}），不下结论，等下一轮（连续${netFlapCount}次）`);
-      writeStatus({
-        status: ok ? "valid" : "need-scan",
-        ok,
-        message: ok ? "登录态有效（网络抖动，未复检）" : "等待扫码（网络抖动）",
-        checkedAt: Date.now(),
-      });
+      // 兜底（2026-12-20）：成长中心接口整体 502/维护时每轮都会到这里，面板会一直
+      // 显示「等待扫码（网络抖动）」吓人。用主 SSO 直查校准：确认在线就如实显示有效，
+      // 确认掉线才拉扫码；SSO 也查不清才维持原「网络抖动」文案。
+      const sso = await probeSsoLogin(ACCOUNT_ID);
+      if (sso.ok === true) {
+        ok = true;
+        await touchConsoleHeartbeat(sso.cookie);
+        writeStatus({
+          status: "valid",
+          ok: true,
+          message: "登录态有效（成长中心接口维护中，主 SSO 确认在线）",
+          checkedAt: Date.now(),
+        });
+        log("✅ 成长中心接口暂不可用，主 SSO 直查确认登录态有效（已补控制台心跳）");
+      } else if (sso.ok === false) {
+        ok = false;
+        log("❌ 主 SSO 直查确认未登录，拉起扫码");
+        writeStatus({ status: "need-scan", ok: false, message: "登录已失效（主 SSO 确认），请扫码" });
+        ok = await runQrLogin();
+      } else {
+        writeStatus({
+          status: ok ? "valid" : "need-scan",
+          ok,
+          message: ok ? "登录态有效（网络抖动，未复检）" : "等待扫码（网络抖动）",
+          checkedAt: Date.now(),
+        });
+      }
       if (netFlapCount >= 6) {
         log("⚠️ 连续 6 轮网络抖动，本机网络异常，请检查 tun 接口/出口");
         netFlapCount = 0;

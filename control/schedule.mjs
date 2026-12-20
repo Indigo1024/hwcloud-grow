@@ -21,6 +21,7 @@ mkdirSync(STATE_DIR, { recursive: true });
 
 /** 默认全开：之前的行为是全部自动跑，不能让面板一上线就把定时关了 */
 const DEFAULTS = {
+  autoRun: true,
   main: { daily: true, weekly: true },
   acct2: { daily: true, weekly: true },
 };
@@ -30,7 +31,10 @@ export function readSchedule() {
   try {
     const j = JSON.parse(readFileSync(FILE, "utf8"));
     const out = structuredClone(DEFAULTS);
+    // 总开关：字段缺失视为 true（老配置文件兼容）
+    out.autoRun = j.autoRun !== false;
     for (const acc of Object.keys(DEFAULTS)) {
+      if (acc === "autoRun") continue;
       if (j[acc]) {
         out[acc].daily = j[acc].daily !== false;
         out[acc].weekly = j[acc].weekly !== false;
@@ -40,6 +44,13 @@ export function readSchedule() {
   } catch {
     return structuredClone(DEFAULTS);
   }
+}
+
+export function setAutoRun(value) {
+  const cur = readSchedule();
+  cur.autoRun = !!value;
+  writeFileSync(FILE, JSON.stringify(cur, null, 2), "utf8");
+  return { ok: true, schedule: cur };
 }
 
 export function setSchedule(acc, field, value) {
@@ -54,6 +65,8 @@ export function setSchedule(acc, field, value) {
 /** 供 shell 脚本调用：node schedule-gate.mjs <acc> <daily|weekly>，关闭时退出码 3 */
 export function gate(acc, field) {
   const s = readSchedule();
+  // 总开关关闭 → 一票否决（上游停服等场景，保活不受影响）
+  if (s.autoRun === false) return false;
   const on = s[acc]?.[field];
   return on !== false;
 }
